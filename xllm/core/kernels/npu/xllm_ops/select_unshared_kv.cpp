@@ -50,6 +50,29 @@ struct SelectUnsharedKvWorkspace {
   std::vector<void*> retired_addrs;
 };
 
+// A retired workspace cannot be freed right away: the async path removed the
+// post-kernel stream sync, so kernels already queued on the same stream may
+// still read the previous buffer. Keep a small bounded set alive and reclaim it
+// once the bound is exceeded, otherwise a long-running service leaks device
+// memory every time the workspace size grows.
+constexpr size_t kMaxRetiredWorkspaces = 4;
+
+void reclaim_retired_workspaces(SelectUnsharedKvWorkspace& workspace,
+                                aclrtStream stream) {
+  if (workspace.retired_addrs.size() <= kMaxRetiredWorkspaces) {
+    return;
+  }
+  CHECK_ACL_SUCCESS(
+      aclrtSynchronizeStream(stream),
+      "select_unshared_kv: failed to synchronize stream before reclaiming "
+      "retired workspaces");
+  for (void* addr : workspace.retired_addrs) {
+    CHECK_ACL_SUCCESS(aclrtFree(addr),
+                      "select_unshared_kv: failed to free retired workspace");
+  }
+  workspace.retired_addrs.clear();
+}
+
 using SelectUnsharedKvWorkspaceKey = std::pair<int32_t, uint64_t>;
 
 thread_local std::map<SelectUnsharedKvWorkspaceKey, SelectUnsharedKvWorkspace>
@@ -87,9 +110,8 @@ void* get_persistent_select_workspace(uint64_t workspace_size,
       aclrtMalloc(&workspace_addr, workspace_size, ACL_MEM_MALLOC_HUGE_FIRST),
       "select_unshared_kv: failed to allocate persistent workspace");
   if (workspace.addr != nullptr) {
-    // Async mode removes the post-kernel host sync, so the old workspace may
-    // still be used by earlier same-stream work until the worker's later sync.
     workspace.retired_addrs.push_back(workspace.addr);
+    reclaim_retired_workspaces(workspace, stream);
   }
   workspace.addr = workspace_addr;
   workspace.size = workspace_size;

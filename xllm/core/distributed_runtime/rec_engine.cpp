@@ -26,6 +26,7 @@ limitations under the License.
 #include "common/metrics.h"
 #include "core/common/global_flags.h"
 #include "core/framework/config/execution_config.h"
+#include "core/framework/config/rec_config.h"
 #include "framework/kv_cache/kv_cache_shape.h"
 #include "framework/model/model_args.h"
 #include "framework/model_loader.h"
@@ -44,6 +45,19 @@ namespace xllm {
 namespace {
 
 constexpr int64_t kMinimalOneRecMetadataKVBlocks = 2;
+
+// OneRec xattention can hand the output back to the host without blocking on
+// the device: the worker records an event when the forward is enqueued, the
+// engine chains its D2H copies behind that event and records a new one, and the
+// host only waits when the output is actually consumed. Without this the host
+// blocks at the end of every decode round, so removing the per-kernel stream
+// syncs in the REC kernels buys nothing.
+bool enable_onerec_xattention_async_output_ready() {
+  static const bool async_output_ready =
+      util::get_bool_env("XLLM_ONEREC_XATTN_ASYNC_OUTPUT_READY", false);
+  return async_output_ready ||
+         RecConfig::get_instance().enable_onerec_async_perf();
+}
 
 }  // namespace
 
@@ -898,11 +912,15 @@ ForwardOutput RecEngine::OneRecXAttentionEnginePipeline::step(
   }
 
   timer.reset();
-  const auto& output = get_model_output(forward_inputs);
+  auto output = get_model_output(forward_inputs);
   HISTOGRAM_OBSERVE(rec_first_token_latency_microseconds,
                     timer.elapsed_microseconds());
 
   timer.reset();
+  // The output tensors above are host copies whose D2H work may still be in
+  // flight; wait once, right before the batch consumes them, so the host can
+  // prepare the next round while the device is still busy.
+  output.wait_ready();
   if (output.beam_sequence_group.defined() &&
       output.beam_sequence_group.numel() > 0) {
     batches[0].process_beam_sequence_group(output);
@@ -949,6 +967,8 @@ ForwardOutput RecEngine::OneRecXAttentionEnginePipeline::get_model_output(
   log_engine_timing("worker_step_collect");
   log_engine_stage("after_collect_all");
 
+  const bool async_output_ready = enable_onerec_xattention_async_output_ready();
+  std::vector<StreamEventPtr> upstream_ready_events;
   for (size_t i = 0; i < results.size(); ++i) {
     if (results[i].hasException()) {
       LOG(FATAL) << "Worker " << i
@@ -959,9 +979,23 @@ ForwardOutput RecEngine::OneRecXAttentionEnginePipeline::get_model_output(
     auto& worker_output = results[i].value().value();
     Device(engine_.workers_[i]->device()).set_device();
     if (worker_output.ready_event) {
-      CHECK(worker_output.ready_event->synchronize())
-          << "OneRec output event failed for worker " << i;
-      worker_output.ready_event.reset();
+      if (async_output_ready) {
+        // Chain the D2H copies below behind the worker's forward instead of
+        // blocking the host here.
+        auto worker_stream =
+            Device(engine_.workers_[i]->device()).current_stream();
+        CHECK(worker_stream->wait_event(worker_output.ready_event))
+            << "OneRec output event wait failed for worker " << i;
+        // ACL requires the tasks of an aclrtStreamWaitEvent to finish before
+        // the event is destroyed, so hand the event to the output instead of
+        // dropping it here.
+        upstream_ready_events.push_back(worker_output.ready_event);
+        worker_output.ready_event.reset();
+      } else {
+        CHECK(worker_output.ready_event->synchronize())
+            << "OneRec output event failed for worker " << i;
+        worker_output.ready_event.reset();
+      }
     }
   }
 
@@ -969,6 +1003,7 @@ ForwardOutput RecEngine::OneRecXAttentionEnginePipeline::get_model_output(
   CHECK(forward_output.has_value()) << "Failed to execute model";
 
   auto& output = forward_output.value();
+  output.upstream_ready_events = std::move(upstream_ready_events);
   Device(engine_.workers_[0]->device()).set_device();
   auto& sample_output = output.sample_output;
   if (is_onerec_single_step_mode() && sample_output.probs.defined()) {
@@ -1032,14 +1067,23 @@ ForwardOutput RecEngine::OneRecXAttentionEnginePipeline::get_model_output(
                      output.beam_search_output.out_logprobs);
   }
   log_engine_timing("output_d2h_submit");
-  log_engine_stage("before_default_stream_sync");
   if (output.beam_sequence_group_logprobs.defined()) {
     output.beam_sequence_group_logprobs =
         safe_to(output.beam_sequence_group_logprobs, torch::kCPU, true);
   }
-  Device(engine_.workers_[0]->device()).synchronize_default_stream();
-  log_engine_timing("default_stream_sync");
-  log_engine_stage("after_default_stream_sync");
+  if (async_output_ready) {
+    // Record readiness on the stream that owns the D2H copies above; the host
+    // wait is deferred to ForwardOutput::wait_ready() at the consumer.
+    auto output_stream =
+        Device(engine_.workers_[0]->device()).current_stream();
+    output.ready_event = output_stream->record_event_or_sync();
+    log_engine_stage("after_output_ready_event_record");
+  } else {
+    log_engine_stage("before_default_stream_sync");
+    Device(engine_.workers_[0]->device()).synchronize_default_stream();
+    log_engine_timing("default_stream_sync");
+    log_engine_stage("after_default_stream_sync");
+  }
 
   return output;
 }

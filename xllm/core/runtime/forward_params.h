@@ -28,6 +28,7 @@ limitations under the License.
 #include <unordered_map>
 #include <vector>
 
+#include "common/macros.h"
 #include "common/types.h"
 #include "core/framework/multimodal/mm_batch_data.h"
 #include "core/framework/multimodal/mm_data.h"
@@ -664,6 +665,25 @@ struct ForwardOutput {
   // Device-side readiness dependency for no-sync outputs. This local runtime
   // handle is intentionally not included in proto or shared-memory transport.
   StreamEventPtr ready_event;
+  // Upstream device dependencies (for example the worker events this output
+  // was chained behind) that must stay alive until the stream wait installed
+  // on them has been consumed. ACL requires the tasks of an
+  // aclrtStreamWaitEvent to complete before the event is destroyed.
+  std::vector<StreamEventPtr> upstream_ready_events;
+  // Block the host until the device work that produced this output, including
+  // its D2H copies, has completed. Idempotent: the event is released after the
+  // first successful wait so a later call is a no-op.
+  void wait_ready() {
+    if (ready_event == nullptr) {
+      return;
+    }
+    CHECK(ready_event->synchronize())
+        << "failed to wait for forward output ready event";
+    ready_event.reset();
+    // Our event was recorded behind every upstream wait, so those waits have
+    // completed and the events can be released now.
+    upstream_ready_events.clear();
+  }
   // Completion dependency for a speculative prelaunch cache write. Kept
   // separate from ready_event so ordinary output consumers do not wait for
   // the prelaunch on the worker path.

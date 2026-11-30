@@ -73,38 +73,34 @@ using BeamSearchGroupGetWorkspaceSizeNewFn = aclnnStatus (*)(const aclTensor*,
 constexpr const char* kAsyncBeamSearchEnv =
     "XLLM_ONEREC_XATTN_ASYNC_BEAM_SEARCH";
 
-using BeamSearchGroupGetWorkspaceSizeOldFn = aclnnStatus (*)(const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             int64_t,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             uint64_t*,
-                                                             aclOpExecutor**);
-
-using BeamSearchGroupGetWorkspaceSizeNewFn = aclnnStatus (*)(const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             int64_t,
-                                                             int64_t,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             const aclTensor*,
-                                                             uint64_t*,
-                                                             aclOpExecutor**);
-
 struct BeamSearchWorkspace {
   void* addr = nullptr;
   uint64_t size = 0;
   std::vector<void*> retired_addrs;
 };
+
+// A retired workspace cannot be freed right away: the async path removed the
+// post-kernel stream sync, so kernels already queued on the same stream may
+// still read the previous buffer. Keep a small bounded set alive and reclaim it
+// once the bound is exceeded, otherwise a long-running service leaks device
+// memory every time the workspace size grows.
+constexpr size_t kMaxRetiredWorkspaces = 4;
+
+void reclaim_retired_workspaces(BeamSearchWorkspace& workspace,
+                                aclrtStream stream) {
+  if (workspace.retired_addrs.size() <= kMaxRetiredWorkspaces) {
+    return;
+  }
+  CHECK_ACL_SUCCESS(
+      aclrtSynchronizeStream(stream),
+      "beam_search_rec: failed to synchronize stream before reclaiming "
+      "retired workspaces");
+  for (void* addr : workspace.retired_addrs) {
+    CHECK_ACL_SUCCESS(aclrtFree(addr),
+                      "beam_search_rec: failed to free retired workspace");
+  }
+  workspace.retired_addrs.clear();
+}
 
 using BeamSearchWorkspaceKey = std::pair<int32_t, uint64_t>;
 
@@ -144,10 +140,8 @@ void* get_persistent_workspace(uint64_t workspace_size,
       "beam_search_rec: failed to allocate persistent REC beam search "
       "workspace");
   if (workspace.addr != nullptr) {
-    // Do not free the old buffer here. This mode intentionally removes the
-    // post-kernel stream sync, so an earlier same-stream kernel may still own
-    // the previous workspace until the worker's later stream sync.
     workspace.retired_addrs.push_back(workspace.addr);
+    reclaim_retired_workspaces(workspace, stream);
   }
   workspace.addr = workspace_addr;
   workspace.size = workspace_size;
