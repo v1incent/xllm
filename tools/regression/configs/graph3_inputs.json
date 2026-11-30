@@ -1,0 +1,4 @@
+{
+  "sparse_embedding": [-1, 2048],
+  "decoder_context_embedding": [3, 2048]
+}

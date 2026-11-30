@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "graph3_real_v1",
+  "source_kind": "real",
+  "samples": [
+    {
+      "sample_id": "request_001",
+      "tensors": [
+        {
+          "name": "sparse_embedding",
+          "dtype": "float32",
+          "shape": [276, 2048],
+          "file": "/path/to/real/request_001/sparse_embedding.f32"
+        },
+        {
+          "name": "decoder_context_embedding",
+          "dtype": "float32",
+          "shape": [3, 2048],
+          "file": "/path/to/real/request_001/decoder_context_embedding.f32"
+        }
+      ]
+    }
+  ]
+}

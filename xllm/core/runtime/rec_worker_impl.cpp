@@ -24,8 +24,10 @@ limitations under the License.
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -1086,6 +1088,9 @@ std::optional<ForwardOutput> RecWorkerImpl::OneRecWorkPipeline::step(
   return output;
 }
 
+RecWorkerImpl::OneRecXAttentionWorkPipeline::~OneRecXAttentionWorkPipeline() =
+    default;
+
 RecWorkerImpl::OneRecXAttentionWorkPipeline::OneRecXAttentionWorkPipeline(
     RecPipelineRuntime& runtime)
     : RecWorkPipeline(runtime),
@@ -1098,6 +1103,9 @@ RecWorkerImpl::OneRecXAttentionWorkPipeline::OneRecXAttentionWorkPipeline(
   max_decode_step_ =
       std::max<int32_t>(0, get_rec_multi_round_decode_rounds() - 1);
   allocate_shared_kv_caches();
+  if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix()) {
+    return;
+  }
   allocate_unshared_kv_caches();
 
   if (!RecConfig::get_instance().enable_constrained_decoding()) {
@@ -3751,6 +3759,530 @@ folly::SemiFuture<std::optional<ForwardOutput>> RecWorkerImpl::step_async(
   return future;
 }
 
+RecWorkerImpl::OneRecFixedPrefixWorkPipeline::~OneRecFixedPrefixWorkPipeline() =
+    default;
+
+ForwardInput RecWorkerImpl::OneRecFixedPrefixWorkPipeline::prepare_inputs(
+    Batch& batch) {
+  MPMCThreadPool* thread_pool =
+      runtime_.worker.input_builder_thread_pool_
+          ? runtime_.worker.input_builder_thread_pool_.get()
+          : nullptr;
+  return batch.prepare_rec_forward_input(
+      runtime_.worker.options_.num_decoding_tokens(),
+      /*min_decoding_batch_size=*/0,
+      runtime_.context->get_model_args(),
+      thread_pool);
+}
+
+void RecWorkerImpl::OneRecFixedPrefixWorkPipeline::prepare_work_before_execute(
+    const ForwardInput& inputs,
+    ForwardInput& processed_inputs) {
+  std::unique_lock<std::mutex> prepare_lock(
+      runtime_.worker.onerec_xattention_prepare_mutex_, std::defer_lock);
+  if (should_serialize_onerec_xattention_prepare(
+          runtime_.worker.options_.rec_worker_max_concurrency())) {
+    prepare_lock.lock();
+  }
+  RecWorkPipeline::prepare_work_before_execute(inputs, processed_inputs);
+  auto& params =
+      processed_inputs.input_params.mutable_onerec_xattention_params();
+  CHECK(params.decoder_context_embedding.defined());
+  CHECK_EQ(params.decoder_context_embedding.dim(), 2);
+  CHECK_EQ(params.group_width, 1);
+  params.decoder_context_embedding =
+      params.decoder_context_embedding.to(runtime_.worker.dtype());
+  const int64_t request_count = params.bs;
+  prepare_shared_kv_caches_for_input(params.decoder_context_embedding.size(0),
+                                     params);
+  const auto int_options = torch::TensorOptions()
+                               .dtype(torch::kInt32)
+                               .device(runtime_.worker.device());
+  processed_inputs.input_params.attention.device.block_tables =
+      torch::arange(request_count, int_options);
+  if (!beam_width_tensor_.defined()) {
+    beam_width_tensor_ = torch::ones({1}, int_options);
+    current_round_tensor_ = torch::zeros({1}, int_options);
+  }
+  params.beam_width_tensor = beam_width_tensor_;
+  params.current_round_tensor = current_round_tensor_;
+}
+
+std::optional<ForwardOutput> RecWorkerImpl::OneRecFixedPrefixWorkPipeline::step(
+    const ForwardInput& input) {
+  const auto* fixed_params = input.input_params.onerec_xattention_params();
+  CHECK(fixed_params != nullptr)
+      << "Standalone fixed-prefix pipeline requires xattention params.";
+  Timer timer;
+  runtime_.worker.device_.set_device();
+  ForwardInput mutable_input = input;
+  auto& params = mutable_input.input_params.mutable_onerec_xattention_params();
+  std::vector<rec::FixedPrefixCandidate> candidates;
+  for (const auto& group_candidates : params.fixed_prefix_candidates) {
+    candidates.insert(
+        candidates.end(), group_candidates.begin(), group_candidates.end());
+  }
+  CHECK(!candidates.empty());
+
+  const size_t request_count =
+      params.fixed_prefix_candidate_counts.empty()
+          ? std::max<size_t>(1, params.fixed_prefix_candidates.size())
+          : params.fixed_prefix_candidate_counts.size();
+  std::vector<int32_t> candidate_offsets(request_count);
+  std::vector<int32_t> candidate_counts(request_count);
+  std::vector<int32_t> result_widths(request_count, 1);
+  if (!params.fixed_prefix_candidate_counts.empty()) {
+    CHECK_EQ(params.fixed_prefix_candidate_offsets.size(), request_count);
+    CHECK_EQ(params.fixed_prefix_candidates.size(), request_count);
+    CHECK_EQ(params.fixed_prefix_result_widths.size(), request_count);
+    candidate_offsets = params.fixed_prefix_candidate_offsets;
+    candidate_counts = params.fixed_prefix_candidate_counts;
+    result_widths = params.fixed_prefix_result_widths;
+    for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
+      CHECK_EQ(candidate_counts[request_idx],
+               static_cast<int32_t>(
+                   params.fixed_prefix_candidates[request_idx].size()));
+      CHECK_GT(result_widths[request_idx], 0);
+    }
+  } else {
+    int32_t offset = 0;
+    for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
+      candidate_offsets[request_idx] = offset;
+      candidate_counts[request_idx] =
+          params.fixed_prefix_candidates.empty()
+              ? static_cast<int32_t>(candidates.size())
+              : static_cast<int32_t>(
+                    params.fixed_prefix_candidates[request_idx].size());
+      offset += candidate_counts[request_idx];
+    }
+    result_widths[0] = get_requested_beam_result_width(
+        mutable_input.sampling_params,
+        mutable_input.step_meta() != nullptr
+            ? std::max<int32_t>(1, mutable_input.step_meta()->beam_width)
+            : std::max<int32_t>(1, runtime_.worker.options_.beam_width()));
+  }
+  CHECK_EQ(candidate_offsets.front(), 0);
+  int32_t candidate_end = 0;
+  for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
+    CHECK_EQ(candidate_offsets[request_idx], candidate_end);
+    CHECK_GT(candidate_counts[request_idx], 0);
+    candidate_end += candidate_counts[request_idx];
+  }
+  CHECK_EQ(candidate_end, static_cast<int32_t>(candidates.size()));
+  const int64_t prefix_count = static_cast<int64_t>(candidates.size());
+  LOG(INFO) << "FIXED_PREFIX_BATCH worker_begin batch_id="
+            << input.input_params.meta.batch_id
+            << " request_count=" << request_count
+            << " request_ids=" << input.input_params.embedding.request_ids
+            << " candidate_offsets=" << candidate_offsets
+            << " candidate_counts=" << candidate_counts
+            << " prefix_count=" << prefix_count << " decoder_context_shape="
+            << params.decoder_context_embedding.sizes();
+  const int32_t max_result_width =
+      *std::max_element(result_widths.begin(), result_widths.end());
+  const int32_t result_width = max_result_width;
+  CHECK_GT(result_width, 0);
+  CHECK(params.decoder_context_embedding.defined());
+  CHECK_EQ(params.decoder_context_embedding.dim(), 2);
+
+  auto forward_model = [&](const torch::Tensor& tokens,
+                           const torch::Tensor& positions,
+                           const ModelInputParams& forward_params) {
+    std::unique_lock<std::mutex> lock(
+        runtime_.worker.onerec_xattention_model_forward_mutex_);
+    return runtime_.executor->forward(
+        tokens, positions, runtime_.worker.kv_caches_, forward_params);
+  };
+
+  auto* round_params = mutable_input.input_params.onerec_xattention_params();
+  CHECK(round_params != nullptr);
+  int32_t encoder_forward_count = 0;
+  int32_t decoder_forward_count = 0;
+  torch::Tensor encoder_output;
+  if (round_params->is_first_prefill) {
+    ModelInputParams encoder_params = mutable_input.input_params;
+    auto& encoder_onerec_params =
+        encoder_params.mutable_onerec_xattention_params();
+    encoder_onerec_params.is_encoder_forward = true;
+    encoder_onerec_params.is_hybrid_mode =
+        round_params->encoder_sparse_embedding.defined();
+    torch::Tensor encoder_tokens = encoder_onerec_params.is_hybrid_mode
+                                       ? round_params->encoder_sparse_embedding
+                                       : round_params->encoder_token_ids;
+    CHECK(encoder_tokens.defined());
+    ++encoder_forward_count;
+    auto encoder_result = forward_model(
+        encoder_tokens, round_params->encoder_positions, encoder_params);
+    encoder_output = encoder_result.hidden_states;
+  }
+
+  auto& context_params = mutable_input.input_params;
+  auto& context_onerec = context_params.mutable_onerec_xattention_params();
+  context_onerec.is_encoder_forward = false;
+  context_onerec.has_encoder_output = encoder_output.defined();
+  context_onerec.bs = static_cast<int32_t>(request_count);
+  context_onerec.group_width = 1;
+  context_onerec.seq_len = 0;
+  const int64_t context_length = context_params.meta.q_max_seq_len;
+  CHECK_GT(context_length, 0);
+  CHECK_EQ(context_onerec.decoder_context_embedding.size(0),
+           static_cast<int64_t>(request_count) * context_length);
+  const auto int_options = torch::TensorOptions()
+                               .dtype(torch::kInt32)
+                               .device(runtime_.worker.device());
+  const auto long_options = int_options.dtype(torch::kInt64);
+  const int64_t vocab_size = runtime_.context->get_model_args().vocab_size();
+  CHECK_GT(vocab_size, 0);
+  context_params.meta.num_sequences = request_count;
+  context_params.meta.q_max_seq_len = context_length;
+  context_params.meta.kv_max_seq_len = context_length;
+  context_params.attention.host.q_seq_lens.assign(request_count,
+                                                  context_length);
+  context_params.attention.host.kv_seq_lens.assign(request_count,
+                                                   context_length);
+  context_params.attention.host.q_cu_seq_lens.resize(request_count);
+  for (size_t i = 0; i < request_count; ++i) {
+    context_params.attention.host.q_cu_seq_lens[i] = (i + 1) * context_length;
+  }
+  context_params.attention.device.q_cu_seq_lens =
+      torch::tensor(context_params.attention.host.q_cu_seq_lens, int_options);
+  context_params.attention.device.q_seq_lens =
+      torch::tensor(context_params.attention.host.q_seq_lens, int_options);
+  context_params.attention.device.kv_seq_lens =
+      torch::tensor(context_params.attention.host.kv_seq_lens, int_options);
+  mutable_input.token_ids = torch::empty({0}, int_options);
+  ++decoder_forward_count;
+  const auto context_result = forward_model(
+      mutable_input.token_ids, mutable_input.positions, context_params);
+  CHECK(context_result.hidden_states.defined());
+
+  std::vector<int64_t> candidate_request_rows;
+  std::vector<int32_t> suffix_tokens;
+  candidate_request_rows.reserve(prefix_count);
+  suffix_tokens.reserve(2 * prefix_count);
+  for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
+    candidate_request_rows.insert(candidate_request_rows.end(),
+                                  candidate_counts[request_idx],
+                                  request_idx);
+  }
+  for (const auto& candidate : candidates) {
+    suffix_tokens.insert(suffix_tokens.end(), {candidate.sid1, candidate.sid2});
+  }
+  const auto candidate_to_request =
+      torch::tensor(candidate_request_rows, long_options);
+  auto request_temperatures = mutable_input.sampling_params.temperatures;
+  if (request_temperatures.defined()) {
+    CHECK_EQ(request_temperatures.numel(), static_cast<int64_t>(request_count));
+    request_temperatures =
+        request_temperatures.to(torch::kFloat32).reshape({-1});
+  }
+  auto score_logits = [&](const torch::Tensor& logits,
+                          const torch::Tensor& temperatures) {
+    auto scores = logits.to(torch::kFloat32);
+    if (temperatures.defined()) {
+      CHECK_EQ(temperatures.numel(), logits.size(0));
+      auto effective_temperatures = torch::where(
+          temperatures == 0, torch::ones_like(temperatures), temperatures);
+      scores = scores / effective_temperatures.unsqueeze(1);
+    }
+    return torch::log_softmax(scores, 1);
+  };
+  const auto context_selected =
+      torch::arange(request_count, long_options) * context_length +
+      context_length - 1;
+  const auto context_logits =
+      runtime_.model->logits(context_result.hidden_states,
+                             context_selected,
+                             0,
+                             /*force_full_vocab=*/true);
+  CHECK_EQ(context_logits.size(0), static_cast<int64_t>(request_count));
+  CHECK_EQ(context_logits.size(1), vocab_size);
+  const auto sid1_logprobs = score_logits(context_logits, request_temperatures);
+  std::vector<int64_t> sid1_indices;
+  sid1_indices.reserve(prefix_count);
+  for (int64_t row = 0; row < prefix_count; ++row) {
+    sid1_indices.emplace_back(candidate_request_rows[row] * vocab_size +
+                              candidates[row].sid1);
+  }
+  const auto derived_logp1 =
+      sid1_logprobs.reshape({-1})
+          .index_select(0, torch::tensor(sid1_indices, long_options))
+          .to(torch::kCPU)
+          .contiguous();
+
+  // Validate once on CPU: the shape-only host API cannot inspect device values.
+  CHECK_GT(request_count, 0);
+  CHECK_LE(request_count, 1024);
+  CHECK_EQ(candidate_counts.size(), request_count);
+  CHECK_GT(context_length, 0);
+  CHECK_LE(context_length, std::numeric_limits<int32_t>::max() - 2);
+  CHECK_GT(prefix_count, 0);
+  CHECK_LE(prefix_count, std::numeric_limits<int32_t>::max());
+  int64_t metadata_candidates = 0;
+  for (size_t r = 0; r < request_count; ++r) {
+    CHECK_GT(candidate_counts[r], 0);
+    metadata_candidates += candidate_counts[r];
+  }
+  CHECK_EQ(metadata_candidates, prefix_count);
+  ModelInputParams suffix_params = context_params;
+  auto& suffix_onerec = suffix_params.mutable_onerec_xattention_params();
+  suffix_onerec.rec_stage = OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
+  suffix_onerec.is_first_prefill = false;
+  suffix_onerec.has_encoder_output = false;
+  suffix_onerec.decoder_context_embedding = torch::Tensor();
+  suffix_onerec.bs = prefix_count;
+  suffix_onerec.group_width = 1;
+  suffix_onerec.seq_len = 2;
+  suffix_onerec.fixed_prefix_context_lengths.assign(request_count,
+                                                    context_length);
+  suffix_onerec.fixed_prefix_candidate_counts_tensor =
+      torch::tensor(candidate_counts, int_options);
+  suffix_onerec.fixed_prefix_context_lengths_tensor =
+      torch::tensor(suffix_onerec.fixed_prefix_context_lengths, int_options);
+  suffix_onerec.fixed_prefix_candidate_to_request = candidate_to_request;
+  suffix_onerec.cross_attn_block_tables =
+      context_onerec.cross_attn_block_tables.index_select(0,
+                                                          candidate_to_request);
+  suffix_onerec.cross_attn_kv_cu_seq_lens =
+      context_onerec.cross_attn_kv_cu_seq_lens.index_select(
+          0, candidate_to_request);
+  suffix_onerec.cross_attn_new_cache_slots = torch::Tensor();
+  suffix_onerec.cross_attn_kv_cu_seq_lens_vec.clear();
+  suffix_onerec.encoder_seq_lens.clear();
+  for (const auto request_idx : candidate_request_rows) {
+    suffix_onerec.cross_attn_kv_cu_seq_lens_vec.emplace_back(
+        context_onerec.cross_attn_kv_cu_seq_lens_vec[request_idx]);
+    suffix_onerec.encoder_seq_lens.emplace_back(
+        context_onerec.encoder_seq_lens[request_idx]);
+  }
+  suffix_onerec.encoder_seq_lens_tensor =
+      torch::tensor(suffix_onerec.encoder_seq_lens, int_options);
+  suffix_params.meta.num_sequences = prefix_count;
+  suffix_params.meta.q_max_seq_len = 2;
+  suffix_params.meta.kv_max_seq_len = context_length + 2;
+  suffix_params.attention.host.q_seq_lens.assign(prefix_count, 2);
+  suffix_params.attention.host.kv_seq_lens.assign(prefix_count,
+                                                  context_length + 2);
+  suffix_params.attention.host.q_cu_seq_lens.resize(prefix_count);
+  for (int64_t i = 0; i < prefix_count; ++i) {
+    suffix_params.attention.host.q_cu_seq_lens[i] = (i + 1) * 2;
+  }
+  suffix_params.attention.device.q_cu_seq_lens =
+      torch::tensor(suffix_params.attention.host.q_cu_seq_lens, int_options);
+  suffix_params.attention.device.q_seq_lens =
+      torch::tensor(suffix_params.attention.host.q_seq_lens, int_options);
+  suffix_params.attention.device.kv_seq_lens =
+      torch::tensor(suffix_params.attention.host.kv_seq_lens, int_options);
+  suffix_params.attention.device.block_tables =
+      candidate_to_request.to(torch::kInt32);
+  const auto suffix_token_ids = torch::tensor(suffix_tokens, int_options);
+  const auto suffix_positions =
+      torch::arange(context_length, context_length + 2, int_options)
+          .repeat({prefix_count});
+  const auto sid2_selected = torch::arange(prefix_count, long_options) * 2;
+  const auto sid3_selected = sid2_selected + 1;
+  ++decoder_forward_count;
+  const auto decoder_result =
+      forward_model(suffix_token_ids, suffix_positions, suffix_params);
+  CHECK(decoder_result.hidden_states.defined());
+  CHECK_EQ(decoder_result.hidden_states.size(0), 2 * prefix_count);
+  SamplingParameters sampling = mutable_input.decoder_sampling_params;
+  sampling.temperatures =
+      request_temperatures.defined()
+          ? request_temperatures.index_select(0, candidate_to_request)
+          : torch::Tensor();
+  sampling.selected_token_idxes = sid3_selected;
+  sampling.sample_idxes = torch::arange(prefix_count, int_options);
+  sampling.use_beam_search = true;
+  sampling.logprobs = true;
+  sampling.max_top_logprobs = vocab_size;
+  sampling.num_return_sequences = result_width;
+  auto model_logits = [&](const torch::Tensor& selected_rows, int32_t step) {
+    auto result = runtime_.model->logits(decoder_result.hidden_states,
+                                         selected_rows,
+                                         step,
+                                         /*force_full_vocab=*/true);
+    CHECK_EQ(result.dim(), 2);
+    CHECK_EQ(result.size(0), prefix_count);
+    CHECK_EQ(result.size(1), vocab_size);
+    return result;
+  };
+  const auto sid2_logprobs =
+      score_logits(model_logits(sid2_selected, 1), sampling.temperatures);
+  const auto sid3_logprobs_full =
+      score_logits(model_logits(sid3_selected, 2), sampling.temperatures);
+
+  std::vector<int64_t> sid2_targets;
+  sid2_targets.reserve(candidates.size());
+  for (const auto& candidate : candidates) {
+    sid2_targets.emplace_back(candidate.sid2);
+  }
+  const auto sid2_target_tensor =
+      torch::tensor(sid2_targets,
+                    torch::TensorOptions()
+                        .dtype(torch::kInt64)
+                        .device(runtime_.worker.device()));
+  const auto derived_logp2 =
+      sid2_logprobs.gather(1, sid2_target_tensor.unsqueeze(1))
+          .squeeze(1)
+          .to(torch::kCPU)
+          .to(torch::kFloat32)
+          .contiguous();
+  const auto logp1_accessor = derived_logp1.accessor<float, 1>();
+  const auto logp2_accessor = derived_logp2.accessor<float, 1>();
+  for (int64_t row = 0; row < prefix_count; ++row) {
+    candidates[row].logp1 = logp1_accessor[row];
+    candidates[row].logp2 = logp2_accessor[row];
+  }
+
+  const int64_t sample_width = std::min<int64_t>(result_width, vocab_size);
+  auto sample_topk = sid3_logprobs_full.topk(
+      sample_width, /*dim=*/1, /*largest=*/true, /*sorted=*/true);
+  SampleOutput sample_output;
+  sample_output.top_logprobs = std::get<0>(sample_topk);
+  sample_output.top_tokens = std::get<1>(sample_topk).to(torch::kLong);
+  sample_output.next_tokens =
+      sample_output.top_tokens.select(/*dim=*/1, /*index=*/0);
+  sample_output.logprobs =
+      sample_output.top_logprobs.select(/*dim=*/1, /*index=*/0).contiguous();
+
+  const auto& vocab_dict = runtime_.worker.rec_vocab_dict_;
+  CHECK(vocab_dict != nullptr);
+  rec::FixedPrefixSelectionInput selection;
+  selection.prefixes = candidates;
+  selection.sid3_tokens.resize(candidates.size());
+  selection.sid3_logprobs.resize(candidates.size());
+  std::vector<int64_t> sid3_score_indices;
+  for (int64_t row = 0; row < prefix_count; ++row) {
+    const int32_t prefix[] = {candidates[row].sid1, candidates[row].sid2};
+    const auto& next_tokens =
+        vocab_dict->get_next_tokens_by_prefix_tokens(Slice<int32_t>(prefix, 2));
+    auto& tokens = selection.sid3_tokens[row];
+    for (const int32_t sid3 : next_tokens) {
+      if (sid3 >= 0 && sid3 < vocab_size) {
+        tokens.push_back(sid3);
+      }
+    }
+    // SID3 ID order is part of the deterministic score tie-break.
+    std::sort(tokens.begin(), tokens.end());
+    for (const int32_t sid3 : tokens) {
+      sid3_score_indices.push_back(row * vocab_size + sid3);
+    }
+  }
+  const auto sid3_logprobs_cpu =
+      sid3_logprobs_full.reshape({-1})
+          .index_select(0, torch::tensor(sid3_score_indices, long_options))
+          .to(torch::kCPU)
+          .contiguous();
+  const auto score_accessor = sid3_logprobs_cpu.accessor<float, 1>();
+  int64_t score_offset = 0;
+  for (int64_t row = 0; row < prefix_count; ++row) {
+    auto& scores = selection.sid3_logprobs[row];
+    scores.reserve(selection.sid3_tokens[row].size());
+    for (size_t i = 0; i < selection.sid3_tokens[row].size(); ++i) {
+      scores.push_back(score_accessor[score_offset++]);
+    }
+  }
+  std::vector<std::vector<rec::FixedPrefixTopCandidate>> selected_by_request;
+  selected_by_request.resize(request_count);
+  int32_t output_width = 0;
+  for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
+    rec::FixedPrefixSelectionInput request_selection;
+    const int32_t offset = candidate_offsets[request_idx];
+    const int32_t count = candidate_counts[request_idx];
+    request_selection.prefixes.assign(candidates.begin() + offset,
+                                      candidates.begin() + offset + count);
+    request_selection.sid3_tokens.assign(
+        selection.sid3_tokens.begin() + offset,
+        selection.sid3_tokens.begin() + offset + count);
+    request_selection.sid3_logprobs.assign(
+        selection.sid3_logprobs.begin() + offset,
+        selection.sid3_logprobs.begin() + offset + count);
+    std::string selection_error;
+    CHECK(rec::select_global_fixed_prefix_top_candidates(
+        request_selection,
+        result_widths[request_idx],
+        &selected_by_request[request_idx],
+        &selection_error))
+        << selection_error;
+    CHECK(!selected_by_request[request_idx].empty());
+    output_width = std::max<int32_t>(
+        output_width,
+        static_cast<int32_t>(selected_by_request[request_idx].size()));
+  }
+
+  std::vector<int32_t> output_tokens(
+      request_count * static_cast<size_t>(output_width) * REC_TOKEN_SIZE, 0);
+  std::vector<float> output_scores(
+      request_count * static_cast<size_t>(output_width), -1.0e20F);
+  std::vector<float> output_token_scores(
+      request_count * static_cast<size_t>(output_width) * REC_TOKEN_SIZE,
+      -1.0e20F);
+  ForwardOutput output;
+  output.beam_sequence_group_result_counts.reserve(request_count);
+  for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
+    const auto& request_selected = selected_by_request[request_idx];
+    output.beam_sequence_group_result_counts.emplace_back(
+        static_cast<int32_t>(request_selected.size()));
+    for (size_t result_idx = 0; result_idx < request_selected.size();
+         ++result_idx) {
+      const auto& candidate = request_selected[result_idx];
+      const size_t token_offset =
+          (request_idx * static_cast<size_t>(output_width) + result_idx) *
+          REC_TOKEN_SIZE;
+      const size_t score_offset =
+          request_idx * static_cast<size_t>(output_width) + result_idx;
+      output_tokens[token_offset + 0] = candidate.sid1;
+      output_tokens[token_offset + 1] = candidate.sid2;
+      output_tokens[token_offset + 2] = candidate.sid3;
+      output_scores[score_offset] = candidate.total_logscore;
+      output_token_scores[token_offset + 0] = candidate.logp1;
+      output_token_scores[token_offset + 1] = candidate.logp2;
+      output_token_scores[token_offset + 2] = candidate.logp3;
+    }
+  }
+  const int64_t selected_count = static_cast<int64_t>(output_width);
+  output.beam_sequence_group =
+      torch::tensor(output_tokens, torch::kInt32)
+          .reshape({static_cast<int64_t>(request_count),
+                    selected_count,
+                    REC_TOKEN_SIZE});
+  output.beam_sequence_group_logprobs =
+      torch::tensor(output_token_scores, torch::kFloat32)
+          .reshape({static_cast<int64_t>(request_count),
+                    selected_count,
+                    REC_TOKEN_SIZE});
+  output.beam_search_output.out_logprobs =
+      torch::tensor(output_scores, torch::kFloat32);
+  output.sample_output = std::move(sample_output);
+  output.logprobs = true;
+  output.max_top_logprobs = result_width;
+  runtime_.stream->synchronize();
+  LOG(INFO) << "FIXED_PREFIX_BATCH worker_end batch_id="
+            << input.input_params.meta.batch_id
+            << " request_count=" << request_count
+            << " prefix_count=" << prefix_count
+            << " encoder_forward_count=" << encoder_forward_count
+            << " decoder_forward_count=" << decoder_forward_count
+            << " context_forward_count=1 suffix_forward_count=1"
+            << " suffix_hidden_shape=" << decoder_result.hidden_states.sizes()
+            << " encoder_output_shape=";
+  if (encoder_output.defined()) {
+    LOG(INFO) << encoder_output.sizes();
+  } else {
+    LOG(INFO) << "undefined";
+  }
+  LOG(INFO) << "FIXED_PREFIX_BATCH worker_result batch_id="
+            << input.input_params.meta.batch_id
+            << " output_shape=" << output.beam_sequence_group.sizes()
+            << " result_counts=" << output.beam_sequence_group_result_counts
+            << " selected_width=" << selected_count;
+  COUNTER_ADD(execution_latency_seconds_model, timer.elapsed_seconds());
+  DeviceMonitor::get_instance().update_active_activation_memory(
+      runtime_.worker.device_.index());
+  return output;
+}
+
 // ============================================================
 // RecWorkerImpl pipeline factory (static method)
 // ============================================================
@@ -3767,6 +4299,8 @@ std::unique_ptr<RecWorkerImpl::RecWorkPipeline> RecWorkerImpl::create_pipeline(
       return std::make_unique<LlmRecMultiRoundPipeline>(runtime);
     case RecPipelineType::kOneRecXAttentionPipeline:
       return std::make_unique<OneRecXAttentionWorkPipeline>(runtime);
+    case RecPipelineType::kOneRecFixedPrefixPipeline:
+      return std::make_unique<OneRecFixedPrefixWorkPipeline>(runtime);
     default:
       LOG(FATAL) << "Unknown RecWorkerImpl pipeline type: "
                  << static_cast<int>(type);

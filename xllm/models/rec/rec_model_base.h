@@ -79,7 +79,7 @@ class RecForCausalLMImplBase : public torch::nn::Module {
   //    [rows, vocab_size] tensor at seg_offsets_[N] (other positions filled
   //    with a very negative value), preserving the 25000-wide, global-token-id
   //    contract that beam search / constrained topk / embedding all rely on.
-  //  - Single-step mode (max_decode_rounds == 1, is_onerec_single_step_mode()):
+  //  - Single-step mode without force_full_vocab (max_decode_rounds == 1):
   //    return the narrow segment [rows, seg_width_N] directly. The sampler's
   //    softmax then yields vocab_probs of the segment width, which the C API
   //    emits as-is (P2 semantics: the caller wants the split-sized probs, not
@@ -89,7 +89,8 @@ class RecForCausalLMImplBase : public torch::nn::Module {
   // Models without split heads retain the full-vocabulary path.
   virtual torch::Tensor logits(const torch::Tensor& hidden_states,
                                const torch::Tensor& selected_idxes,
-                               int32_t step) {
+                               int32_t step,
+                               bool force_full_vocab = false) {
     if (!use_split_lm_head_) {
       return logits(hidden_states, selected_idxes);
     }
@@ -104,7 +105,7 @@ class RecForCausalLMImplBase : public torch::nn::Module {
       h = h.index_select(/*dim=*/0, selected_idxes);
     }
     auto seg = lm_head_segments_[step](h);  // [rows, seg_width_step]
-    if (is_onerec_single_step_mode()) {
+    if (!force_full_vocab && is_onerec_single_step_mode()) {
       return seg;
     }
     const int64_t rows = seg.size(0);

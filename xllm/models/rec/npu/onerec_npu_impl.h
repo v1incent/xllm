@@ -178,6 +178,9 @@ class OneRecStackImpl : public torch::nn::Module {
     relative_attention_num_buckets_ = args.relative_attention_num_buckets();
     relative_attention_max_distance_ = args.relative_attention_max_distance();
     num_heads_ = is_decode ? args.decoder_n_heads() : args.n_heads();
+    num_heads_per_rank_ =
+        num_heads_ /
+        std::max<int64_t>(context.get_parallel_args().world_size(), 1);
 
     embed_tokens_ = embed_tokens;
     if (!use_absolute_position_embedding_) {
@@ -209,6 +212,41 @@ class OneRecStackImpl : public torch::nn::Module {
 
     const auto* onerec_params = input_params.onerec_params();
     CHECK(onerec_params != nullptr) << "OneRec requires onerec_params().";
+
+    const auto* onerec_xattn_params = input_params.onerec_xattention_params();
+    const bool is_suffix_prefill =
+        onerec_params->rec_stage ==
+        OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
+    int64_t fixed_context_length = 0;
+    if (is_suffix_prefill) {
+      CHECK(is_decoder_ && onerec_xattn_params != nullptr);
+      CHECK(use_absolute_position_embedding_)
+          << "Unsupported relative-position OneRec fixed-prefix optimization: "
+             "ordinary prefill is not proven causal.";
+      const auto& context_lengths =
+          onerec_xattn_params->fixed_prefix_context_lengths;
+      const auto& candidate_counts =
+          onerec_xattn_params->fixed_prefix_candidate_counts;
+      CHECK(!context_lengths.empty());
+      CHECK_EQ(context_lengths.size(), candidate_counts.size());
+      fixed_context_length = context_lengths.front();
+      CHECK_GT(fixed_context_length, 0);
+      int64_t candidate_count = 0;
+      for (size_t i = 0; i < context_lengths.size(); ++i) {
+        CHECK_EQ(context_lengths[i], fixed_context_length)
+            << "OneRec fixed-prefix suffix currently requires uniform context "
+               "lengths; ragged candidate counts are supported.";
+        CHECK_GT(candidate_counts[i], 0);
+        candidate_count += candidate_counts[i];
+      }
+      CHECK(tokens.defined());
+      CHECK_EQ(onerec_params->group_width, 1);
+      CHECK(!onerec_params->decoder_context_embedding.defined());
+      CHECK(!encoder_output.defined());
+      CHECK_EQ(onerec_params->bs, candidate_count);
+      CHECK_EQ(onerec_params->seq_len, 2);
+      CHECK_EQ(tokens.numel(), 2 * candidate_count);
+    }
 
     torch::Tensor h;
     if (onerec_params->is_hybrid_mode && !is_decoder_) {
@@ -259,12 +297,16 @@ class OneRecStackImpl : public torch::nn::Module {
         onerec_params->rec_stage == OneRecModelInputParams::RecStage::PREFILL;
     ModelInputParams input_params_local = input_params;
     auto& mutable_onerec_params = input_params_local.mutable_onerec_params();
-    const auto* onerec_xattn_params = input_params.onerec_xattention_params();
     const bool is_xattn_decode =
-        is_decoder_ && !is_prefill && onerec_xattn_params != nullptr;
+        is_decoder_ &&
+        onerec_params->rec_stage == OneRecModelInputParams::RecStage::DECODE &&
+        onerec_xattn_params != nullptr;
     int64_t query_length = 0;
     int64_t key_length = 0;
-    if (!is_xattn_decode) {
+    if (is_suffix_prefill) {
+      query_length = 2;
+      key_length = fixed_context_length + query_length;
+    } else if (!is_xattn_decode) {
       const auto sequence_lengths = compute_sequence_lengths(
           input_params.meta.q_max_seq_len, is_prefill, input_params);
       query_length = sequence_lengths.first;
@@ -295,12 +337,19 @@ class OneRecStackImpl : public torch::nn::Module {
           << ", is_first_prefill=" << onerec_xattn_params->is_first_prefill;
     };
 
-    const bool is_decode_stage = is_decoder_ && !is_prefill;
+    const bool is_decode_stage =
+        is_decoder_ &&
+        onerec_params->rec_stage == OneRecModelInputParams::RecStage::DECODE;
     torch::Tensor preprocessed_attn_mask;
     // XAttention decode uses PA caches and device-side sequence metadata, so
     // the block layer can use its fixed placeholder instead of a length-sized
     // position-bias/mask tensor.
-    if (!is_xattn_decode && !is_decoder_) {
+    if (is_suffix_prefill) {
+      auto mask = torch::zeros({num_heads_per_rank_, query_length, key_length},
+                               h.options());
+      mask.select(1, 0).select(1, key_length - 1).fill_(-9984.0f);
+      preprocessed_attn_mask = preprocess_attention_mask(mask, h);
+    } else if (!is_xattn_decode && !is_decoder_) {
       preprocessed_attn_mask = get_or_create_encoder_attention_mask(
           query_length, key_length, h, input_params);
     } else if (!is_xattn_decode) {
@@ -677,6 +726,7 @@ class OneRecStackImpl : public torch::nn::Module {
   int64_t relative_attention_num_buckets_ = 32;
   int64_t relative_attention_max_distance_ = 128;
   int64_t num_heads_ = 4;
+  int64_t num_heads_per_rank_ = 4;
   int32_t num_experts_per_tok_ = 2;
 
   layer::WordEmbedding embed_tokens_{nullptr};

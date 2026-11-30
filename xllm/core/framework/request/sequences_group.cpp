@@ -57,6 +57,10 @@ void SequencesGroup::add() {
 }
 
 bool SequencesGroup::finished() const {
+  if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() &&
+      !sequences_.empty() && sequences_.front()->has_beam_result()) {
+    return true;
+  }
   if (sequences_.size() < sequence_params_.best_of) {
     return false;
   }
@@ -98,6 +102,11 @@ bool SequencesGroup::expand_sequences(bool share_prefix) {
 void SequencesGroup::generate_outputs(std::vector<SequenceOutput>& outputs,
                                       const Tokenizer& tokenizer,
                                       ThreadPool* thread_pool) {
+  if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() &&
+      !sequences_.empty() && sequences_.front()->has_beam_result()) {
+    generate_multi_round_output(outputs, tokenizer, *sequences_.front());
+    return;
+  }
   const bool has_sample_outputs =
       std::any_of(sequences_.begin(), sequences_.end(), [](const auto& seq) {
         return seq != nullptr && !seq->sample_slots().empty();

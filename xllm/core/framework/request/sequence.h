@@ -35,6 +35,7 @@ limitations under the License.
 #include "core/framework/sampling/json_object_grammar.h"
 #include "core/framework/sampling/sampling_params.h"
 #include "core/framework/tokenizer/tokenizer.h"
+#include "core/util/rec_fixed_prefix_utils.h"
 #include "core/util/slice.h"
 #include "finish_reason.h"
 #include "framework/block/block.h"
@@ -107,6 +108,9 @@ struct SequenceParams {
 
   const std::vector<SampleSlot>* sample_slots = nullptr;
 
+  const std::vector<rec::FixedPrefixCandidate>* fixed_prefix_candidates =
+      nullptr;
+
   // sampling params
   // reference from request
   RequestSamplingParam* sampling_param;  // not owned
@@ -135,6 +139,13 @@ class Sequence final {
   // get mm data
   const MMData& mm_data() const { return mm_data_; }
   MMData& mutable_mm_data() { return mm_data_; }
+  const std::vector<rec::FixedPrefixCandidate>& fixed_prefix_candidates()
+      const {
+    static const std::vector<rec::FixedPrefixCandidate> empty;
+    return sequence_params_.fixed_prefix_candidates == nullptr
+               ? empty
+               : *sequence_params_.fixed_prefix_candidates;
+  }
   void set_mrope_position_delta(int val) { mrope_position_delta_ = val; }
   int get_mrope_position_delta() { return mrope_position_delta_; }
 

@@ -141,12 +141,14 @@ class NpuOneRecBlockLayerImpl final : public BaseLayer {
   atb_speed::Model::Node prefill_node_;
   atb_speed::Model::Node prefill_node_atb_;
   atb_speed::Model::Node decode_node_;
+  atb_speed::Model::Node suffix_prefill_node_;
   atb_speed::Model::Node decoder_prefill_only_decode_node_;
   atb_speed::Model::Node decoder_prefill_only_decode_node_atb_;
   std::string model_name_;
   atb_speed::onerec::BlockLayerParam prefill_param_;
   atb_speed::onerec::BlockLayerParam prefill_param_atb_;
   atb_speed::onerec::BlockLayerParam decode_param_;
+  atb_speed::onerec::BlockLayerParam suffix_prefill_param_;
   atb_speed::onerec::BlockLayerParam decoder_prefill_only_decode_param_;
   atb_speed::onerec::BlockLayerParam decoder_prefill_only_decode_param_atb_;
 

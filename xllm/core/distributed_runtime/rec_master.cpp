@@ -30,7 +30,9 @@ limitations under the License.
 #include "common/macros.h"
 #include "common/metrics.h"
 #include "common/types.h"
+#include "core/framework/config/rec_config.h"
 #include "core/framework/multimodal/mm_data.h"
+#include "core/util/rec_fixed_prefix_utils.h"
 #include "core/util/rec_infer_timing.h"
 #include "models/model_registry.h"
 #include "rec_engine.h"
@@ -709,6 +711,8 @@ std::unique_ptr<RecMaster::RecMasterPipeline> RecMaster::create_pipeline(
       return std::make_unique<OneRecPrefillOnlyMasterPipeline>(master);
     case RecPipelineType::kOneRecXAttentionPipeline:
       return std::make_unique<OneRecXAttentionMasterPipeline>(master);
+    case RecPipelineType::kOneRecFixedPrefixPipeline:
+      return std::make_unique<OneRecXAttentionMasterPipeline>(master);
     default:
       LOG(FATAL) << "Unknown RecMaster pipeline type: "
                  << static_cast<int>(type);
@@ -729,6 +733,14 @@ RecMaster::RecMaster(const Options& options,
   rec_type_ = get_rec_type(model_args_);
   if (rec_type_ == RecType::kNone) {
     LOG(ERROR) << "Unsupported rec model_type: " << model_args_.model_type();
+  }
+
+  if (RecConfig::get_instance().enable_onerec_fixed_prefix()) {
+    fixed_prefix_vocab_dict_ =
+        static_cast<RecEngine*>(engine_.get())->rec_vocab_dict();
+    CHECK(fixed_prefix_vocab_dict_ != nullptr)
+        << "Failed to get fixed-prefix vocab dict, model_path="
+        << options_.model_path();
   }
 
   if (options_.enable_service_routing()) {
@@ -1015,12 +1027,67 @@ std::shared_ptr<Request> RecMaster::build_request_common(
     max_tokens = kDefaultMaxTokens;
   }
 
+  auto fixed_prefix_candidates = sp.fixed_prefix_candidates;
+  const bool has_fixed_prefix_input = fixed_prefix_candidates.has_value();
+  if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() !=
+      has_fixed_prefix_input) {
+    CALLBACK_WITH_ERROR(
+        StatusCode::INVALID_ARGUMENT,
+        ::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix()
+            ? "fixed-prefix service requires candidate arrays"
+            : "fixed-prefix candidate arrays require "
+              "enable_onerec_fixed_prefix");
+    return nullptr;
+  }
+  if (has_fixed_prefix_input) {
+    std::string validation_error;
+    if (!rec::validate_fixed_prefix_candidates(
+            fixed_prefix_candidates.value(),
+            static_cast<int32_t>(model_args_.vocab_size()),
+            &validation_error)) {
+      CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT, validation_error);
+      return nullptr;
+    }
+    if (fixed_prefix_vocab_dict_ == nullptr) {
+      CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
+                          "Fixed-prefix vocab dict is unavailable");
+      return nullptr;
+    }
+    auto unique_candidates = rec::stable_deduplicate_fixed_prefix_candidates(
+        fixed_prefix_candidates.value());
+    auto valid_candidates = rec::filter_fixed_prefix_candidates(
+        unique_candidates, [this](int32_t sid1, int32_t sid2) {
+          const int32_t prefix[] = {sid1, sid2};
+          return !fixed_prefix_vocab_dict_
+                      ->get_next_tokens_by_prefix_tokens(
+                          Slice<int32_t>(prefix, 2))
+                      .empty();
+        });
+    if (valid_candidates.empty()) {
+      RequestOutput output;
+      output.request_id = sp.request_id;
+      output.service_request_id = sp.service_request_id;
+      output.target_xservice_addr = sp.source_xservice_addr;
+      output.status = Status(StatusCode::OK);
+      output.finished = true;
+      callback(std::move(output));
+      return nullptr;
+    }
+    fixed_prefix_candidates = std::move(valid_candidates);
+  }
+
   size_t capacity = prompt_tokens.size() + max_tokens +
                     options_.num_speculative_tokens() + /*bonus_token*/ 1;
   if (options_.enable_schedule_overlap()) {
     capacity += options_.num_speculative_tokens() + 1;
   }
-  const size_t best_of = sp.best_of.value_or(sp.n);
+  size_t request_n = sp.n;
+  size_t best_of = sp.best_of.value_or(sp.n);
+  if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() &&
+      fixed_prefix_candidates.has_value()) {
+    request_n = 1;
+    best_of = 1;
+  }
 
   RequestSamplingParam sampling_param;
   sampling_param.frequency_penalty = sp.frequency_penalty;
@@ -1087,7 +1154,7 @@ std::shared_ptr<Request> RecMaster::build_request_common(
                          std::move(sampling_param),
                          std::move(stopping_checker),
                          capacity,
-                         sp.n,
+                         request_n,
                          best_of,
                          sp.logprobs,
                          stream,
@@ -1100,6 +1167,7 @@ std::shared_ptr<Request> RecMaster::build_request_common(
   req_state.include_stop_str_in_output = sp.include_stop_str_in_output;
   req_state.rec_type = rec_type_;
   req_state.bos_token_id = model_args_.bos_token_id();
+  req_state.fixed_prefix_candidates = std::move(fixed_prefix_candidates);
   rate_limit_guard.dismiss();
   auto request = std::make_shared<Request>(sp.request_id,
                                            sp.x_request_id,

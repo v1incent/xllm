@@ -23,7 +23,7 @@ namespace xllm {
 // It currently reuses the legacy OneRec builder behavior, but keeps a separate
 // type boundary so new step-meta / multi-round input organization can be added
 // without polluting OneRecBatchInputBuilder.
-class OneRecXAttentionBatchInputBuilder final : public OneRecBatchInputBuilder {
+class OneRecXAttentionBatchInputBuilder : public OneRecBatchInputBuilder {
  public:
   explicit OneRecXAttentionBatchInputBuilder(
       const std::vector<SequencesGroup*>& sequence_groups,

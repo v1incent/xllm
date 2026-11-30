@@ -43,6 +43,7 @@ class RecConfig final {
         "REC OPTIONS",
         {"enable_rec_fast_sampler",
          "enable_rec_prefill_only",
+         "enable_onerec_fixed_prefix",
          "enable_xattention_one_stage",
          "max_decode_rounds",
          "enable_constrained_decoding",
@@ -66,6 +67,8 @@ class RecConfig final {
   PROPERTY(bool, enable_rec_fast_sampler) = true;
 
   PROPERTY(bool, enable_rec_prefill_only) = false;
+
+  PROPERTY(bool, enable_onerec_fixed_prefix) = false;
 
   PROPERTY(bool, enable_xattention_one_stage) = false;
 

@@ -50,6 +50,18 @@ struct has_logits_with_step<T,
                                 std::declval<int32_t>()))>> : std::true_type {};
 
 template <typename T, typename = void>
+struct has_logits_with_full_vocab : std::false_type {};
+
+template <typename T>
+struct has_logits_with_full_vocab<
+    T,
+    std::void_t<decltype(std::declval<T>()->logits(
+        std::declval<const torch::Tensor&>(),
+        std::declval<const torch::Tensor&>(),
+        std::declval<int32_t>(),
+        std::declval<bool>()))>> : std::true_type {};
+
+template <typename T, typename = void>
 struct has_get_lm_head : std::false_type {};
 
 template <typename T>

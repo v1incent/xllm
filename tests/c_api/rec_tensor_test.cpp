@@ -20,6 +20,7 @@ limitations under the License.
 
 #include "c_api/internal/helper.h"
 #include "core/framework/config/rec_config.h"
+#include "core/framework/model/rec_causal_lm.h"
 #include "core/runtime/rec_beam_utils.h"
 #include "rec.pb.h"
 
@@ -27,6 +28,51 @@ namespace xllm::helper {
 namespace {
 using ResponsePtr =
     std::unique_ptr<XLLM_Response, decltype(&xllm_free_response)>;
+
+class LogitsProbeModel final {
+ public:
+  ModelOutput forward(const torch::Tensor&,
+                      const torch::Tensor&,
+                      std::vector<KVCache>&,
+                      const ModelInputParams&) {
+    return {};
+  }
+  torch::Tensor pooler(const torch::Tensor& hidden, const torch::Tensor&) {
+    return hidden;
+  }
+  torch::Tensor logits(const torch::Tensor& hidden, const torch::Tensor&) {
+    return hidden;
+  }
+  torch::Tensor logits(const torch::Tensor& hidden,
+                       const torch::Tensor&,
+                       int32_t step,
+                       bool full_vocab = false) {
+    last_step = step;
+    last_full_vocab = full_vocab;
+    return hidden;
+  }
+  void load_model(std::unique_ptr<ModelLoader>) {}
+  void prepare_expert_weight(int32_t, const std::vector<int32_t>&) {}
+  void update_expert_weight(int32_t) {}
+
+  int32_t last_step = -1;
+  bool last_full_vocab = false;
+};
+
+TEST(RecTensorTest, ForwardsFullVocabularyThroughRecModelWrapper) {
+  auto model = std::make_shared<LogitsProbeModel>();
+  RecCausalLMImpl<std::shared_ptr<LogitsProbeModel>> wrapper(
+      model, torch::TensorOptions().device(torch::kCPU));
+  CausalLM& interface = wrapper;
+  const auto hidden = torch::ones({1, 4});
+  const auto rows = torch::zeros({1}, torch::kInt64);
+  interface.logits(hidden, rows, 2, true);
+  EXPECT_EQ(model->last_step, 2);
+  EXPECT_TRUE(model->last_full_vocab);
+  interface.logits(hidden, rows, 1);
+  EXPECT_EQ(model->last_step, 1);
+  EXPECT_FALSE(model->last_full_vocab);
+}
 
 TEST(RecTensorTest, CopiesBfloatInputBeforeReturningToCaller) {
   std::vector<torch::BFloat16> values(8, torch::BFloat16(1.0F));
@@ -96,6 +142,83 @@ class RecOutputTensorTest : public ::testing::Test {
   void TearDown() override { RecConfig::get_instance() = saved_; }
   RecConfig saved_;
 };
+
+TEST_F(RecOutputTensorTest, FixedPrefixCopiesCandidateArrays) {
+  RecConfig::get_instance().enable_onerec_fixed_prefix(true);
+  int32_t sid1[] = {1, 3};
+  int32_t sid2[] = {2, 4};
+  XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
+  params.fixed_prefix_candidate_count = 2;
+  params.fixed_prefix_sid1 = sid1;
+  params.fixed_prefix_sid2 = sid2;
+  params.beam_width = 1;
+  RequestParams converted;
+  std::string error;
+  ASSERT_TRUE(transfer_request_params(
+      InferenceType::REC_COMPLETIONS, &params, &converted, &error))
+      << error;
+  sid1[0] = 99;
+  sid2[1] = 99;
+  ASSERT_TRUE(converted.fixed_prefix_candidates.has_value());
+  const auto& candidates = *converted.fixed_prefix_candidates;
+  ASSERT_EQ(candidates.size(), 2);
+  EXPECT_EQ(candidates[0].sid1, 1);
+  EXPECT_EQ(candidates[1].sid2, 4);
+  EXPECT_EQ(candidates[1].original_index, 1);
+  EXPECT_EQ(converted.max_tokens, 1);
+  EXPECT_EQ(converted.n, 1);
+  EXPECT_EQ(converted.best_of, 1);
+  EXPECT_EQ(converted.num_return_sequences, 1);
+}
+
+TEST_F(RecOutputTensorTest, FixedPrefixRejectsMissingAndUnsupportedCandidates) {
+  RecConfig::get_instance().enable_onerec_fixed_prefix(true);
+  XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
+  RequestParams converted;
+  std::string error;
+  const auto transfer = [&] {
+    return transfer_request_params(
+        InferenceType::REC_COMPLETIONS, &params, &converted, &error);
+  };
+  EXPECT_FALSE(transfer());
+  int32_t sid = 1;
+  params.fixed_prefix_candidate_count = 1;
+  params.fixed_prefix_sid1 = &sid;
+  EXPECT_FALSE(transfer());
+  params.fixed_prefix_sid2 = &sid;
+  params.fixed_prefix_candidate_count = 0;
+  EXPECT_FALSE(transfer());
+  params.fixed_prefix_candidate_count = std::numeric_limits<uint32_t>::max();
+  EXPECT_FALSE(transfer());
+  params.fixed_prefix_candidate_count = 1;
+  EXPECT_FALSE(transfer_request_params(
+      InferenceType::LLM_COMPLETIONS, &params, &converted, &error));
+  RecConfig::get_instance().enable_onerec_fixed_prefix(false);
+  EXPECT_FALSE(transfer());
+  EXPECT_FALSE(converted.fixed_prefix_candidates.has_value());
+  EXPECT_FALSE(error.empty());
+}
+
+TEST_F(RecOutputTensorTest, EmptyFixedPrefixOutputKeepsTensorContract) {
+  for (const bool convert_items : {false, true}) {
+    RecConfig::get_instance().enable_convert_tokens_to_item(convert_items);
+    RequestOutput output;
+    ResponsePtr response(new XLLM_Response{}, xllm_free_response);
+    ASSERT_TRUE(populate_raw_output_tensors(
+        InferenceType::REC_COMPLETIONS, output, response.get()));
+    ASSERT_EQ(response->output_tensors.entries_size, 1);
+    const auto& tensor = response->output_tensors.entries[0];
+    EXPECT_EQ(tensor.data_type,
+              static_cast<int32_t>(convert_items ? proto::DataType::INT64
+                                                 : proto::DataType::INT32));
+    EXPECT_EQ(tensor.shape_len, convert_items ? 1 : 2);
+    EXPECT_EQ(tensor.shape[0], 0);
+    EXPECT_EQ(tensor.num_elements, 0);
+    if (!convert_items) {
+      EXPECT_EQ(tensor.shape[1], 0);
+    }
+  }
+}
 
 TEST_F(RecOutputTensorTest, TokenTensorMatchesActualRows) {
   RecConfig::get_instance()

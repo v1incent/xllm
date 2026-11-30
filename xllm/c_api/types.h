@@ -28,7 +28,7 @@ extern "C" {
 #define XLLM_META_STRING_FIELD_MAX_LEN 128
 
 // Major version of the public C ABI. A mismatch requires recompilation.
-#define XLLM_C_ABI_VERSION_MAJOR 1
+#define XLLM_C_ABI_VERSION_MAJOR 2
 
 // Export Macro Definition
 #ifndef XLLM_CAPI_EXPORT
@@ -180,7 +180,7 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
 
   // CPU affinity settings, format be like:
   // 1,2,3
-  // meaing ith thread attach to logical processor 1,2,3
+  // meaning ith thread attach to logical processor 1,2,3
   // or
   // 1-8
   // meaning ith thread will be attached to first 8 logical processors
@@ -216,7 +216,8 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
 
   /** Whether to enable OneRec xattention async perf in one shot: defer the
    *  output stream sync until output consumption, and let the REC beam search
-   *  and cache select kernels skip their per-call stream sync. Default false. */
+   *  and cache select kernels skip their per-call stream sync. Default false.
+   */
   bool enable_onerec_async_perf;
 
   /** Whether to split NPU cores between two OneRec worker streams */
@@ -233,6 +234,9 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
    * tokenizer_config.json. Empty string = fall back to tokenizer_config.json.
    */
   char constrained_decoding_filter_path[XLLM_META_STRING_FIELD_MAX_LEN];
+
+  /** Whether this REC service accepts OneRec fixed-prefix candidates. */
+  bool enable_onerec_fixed_prefix;
 
 } XLLM_InitOptions;
 
@@ -313,6 +317,13 @@ typedef struct XLLM_CAPI_EXPORT XLLM_RequestParams {
 
   /** Request id */
   char request_id[XLLM_META_STRING_FIELD_MAX_LEN];
+
+  /** Number of rows in the fixed-prefix candidate arrays. */
+  uint32_t fixed_prefix_candidate_count;
+
+  /** Candidate arrays are copied before asynchronous request dispatch. */
+  const int32_t* fixed_prefix_sid1;
+  const int32_t* fixed_prefix_sid2;
 } XLLM_RequestParams;
 
 /**

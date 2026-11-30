@@ -117,9 +117,10 @@ void set_init_options(BackendType backend_type,
 /**
  * @brief Transfer C API request params to xLLM internal request params
  */
-void transfer_request_params(InferenceType inference_type,
+bool transfer_request_params(InferenceType inference_type,
                              const XLLM_RequestParams* request_params,
-                             xllm::RequestParams* xllm_request_params);
+                             xllm::RequestParams* xllm_request_params,
+                             std::string* error_message = nullptr);
 
 /**
  * @brief Build error response for failed inference requests
