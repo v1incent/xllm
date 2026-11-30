@@ -17,6 +17,7 @@ limitations under the License.
 #include <torch/torch.h>
 
 #include <atomic>
+#include <limits>
 #include <string>
 
 #include "core/common/global_flags.h"
@@ -104,10 +105,11 @@ void set_init_options(BackendType backend_type,
   return;
 }
 
-void transfer_request_params(InferenceType inference_type,
+bool transfer_request_params(InferenceType inference_type,
                              const XLLM_RequestParams* request_params,
-                             xllm::RequestParams* xllm_request_params) {
-  XLLM_RequestParams final_request_params;
+                             xllm::RequestParams* xllm_request_params,
+                             std::string* error_message) {
+  XLLM_RequestParams final_request_params{};
   if (nullptr == request_params) {
     if (inference_type == InferenceType::LLM_COMPLETIONS ||
         inference_type == InferenceType::LLM_CHAT_COMPLETIONS) {
@@ -149,7 +151,60 @@ void transfer_request_params(InferenceType inference_type,
   xllm_request_params->ttft_slo_ms = final_request_params.ttft_slo_ms;
   xllm_request_params->tpot_slo_ms = final_request_params.tpot_slo_ms;
 
-  return;
+  const auto reject = [error_message](const char* message) {
+    if (error_message != nullptr) {
+      *error_message = message;
+    }
+    return false;
+  };
+  xllm_request_params->fixed_prefix_candidates.reset();
+  const bool has_candidates =
+      final_request_params.fixed_prefix_candidate_count > 0 ||
+      final_request_params.fixed_prefix_sid1 != nullptr ||
+      final_request_params.fixed_prefix_sid2 != nullptr;
+  const bool is_rec = inference_type == InferenceType::REC_COMPLETIONS;
+  const bool fixed_prefix_enabled =
+      is_rec && RecConfig::get_instance().enable_onerec_fixed_prefix();
+  if (has_candidates != fixed_prefix_enabled) {
+    return reject(
+        fixed_prefix_enabled
+            ? "fixed-prefix service requires candidate arrays"
+            : "fixed-prefix candidates require a fixed-prefix REC service");
+  }
+  if (!has_candidates) {
+    return true;
+  }
+  const uint32_t count = final_request_params.fixed_prefix_candidate_count;
+  if (count == 0 || final_request_params.fixed_prefix_sid1 == nullptr ||
+      final_request_params.fixed_prefix_sid2 == nullptr) {
+    return reject(
+        "fixed-prefix candidates require a positive count and both arrays");
+  }
+  if (count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max() / 2)) {
+    return reject(
+        "fixed-prefix candidate count exceeds the suffix token range");
+  }
+  std::vector<rec::FixedPrefixCandidate> candidates;
+  candidates.reserve(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    candidates.emplace_back(
+        rec::FixedPrefixCandidate{final_request_params.fixed_prefix_sid1[i],
+                                  final_request_params.fixed_prefix_sid2[i],
+                                  std::numeric_limits<float>::quiet_NaN(),
+                                  std::numeric_limits<float>::quiet_NaN(),
+                                  i});
+  }
+  xllm_request_params->fixed_prefix_candidates = std::move(candidates);
+  xllm_request_params->n = 1;
+  xllm_request_params->best_of = 1;
+  xllm_request_params->beam_width =
+      std::max<uint32_t>(1, final_request_params.beam_width);
+  xllm_request_params->num_return_sequences =
+      final_request_params.num_return_sequences > 0
+          ? final_request_params.num_return_sequences
+          : xllm_request_params->beam_width;
+  xllm_request_params->max_tokens = 1;
+  return true;
 }
 
 XLLM_Response* build_error_response(const std::string& request_id,
@@ -368,7 +423,14 @@ XLLM_Response* handle_inference_request(
   }
 
   xllm::RequestParams xllm_request_params;
-  transfer_request_params(inference_type, request_params, &xllm_request_params);
+  std::string request_params_error;
+  if (!transfer_request_params(inference_type,
+                               request_params,
+                               &xllm_request_params,
+                               &request_params_error)) {
+    return build_error_response(
+        request_id, XLLM_StatusCode::kInvalidRequest, request_params_error);
+  }
   xllm_request_params.request_id = request_id;
   RecPipelineType rec_pipeline_type = RecPipelineType::kLlmRecDefault;
   if constexpr (std::is_same_v<HandlerType, XLLM_REC_Handler>) {
@@ -412,10 +474,15 @@ XLLM_Response* handle_inference_request(
                                                      model_id),
                               xllm_free_response));
             } else {
+              const XLLM_StatusCode status_code =
+                  req_output.status.value().code() ==
+                          StatusCode::INVALID_ARGUMENT
+                      ? XLLM_StatusCode::kInvalidRequest
+                      : XLLM_StatusCode::kInternalError;
               locked_promise->setValue(
                   ResponsePtr(build_error_response(
                                   request_id,
-                                  XLLM_StatusCode::kInternalError,
+                                  status_code,
                                   "RequestOutput status is not ok, message: " +
                                       req_output.status.value().message()),
                               xllm_free_response));
@@ -610,21 +677,21 @@ void xllm_free_response(XLLM_Response* resp) {
 
   if (nullptr != resp->output_tensors.entries) {
     for (size_t i = 0; i < resp->output_tensors.entries_size; ++i) {
-      XLLM_InferOutputTensor& ot = resp->output_tensors.entries[i];
-      if (nullptr != ot.name) {
-        delete[] const_cast<char*>(ot.name);
-        ot.name = nullptr;
+      XLLM_InferOutputTensor& output_tensor = resp->output_tensors.entries[i];
+      if (nullptr != output_tensor.name) {
+        delete[] const_cast<char*>(output_tensor.name);
+        output_tensor.name = nullptr;
       }
-      if (nullptr != ot.shape) {
-        delete[] const_cast<int64_t*>(ot.shape);
-        ot.shape = nullptr;
+      if (nullptr != output_tensor.shape) {
+        delete[] const_cast<int64_t*>(output_tensor.shape);
+        output_tensor.shape = nullptr;
       }
-      if (nullptr != ot.data) {
-        delete[] reinterpret_cast<char*>(const_cast<void*>(ot.data));
-        ot.data = nullptr;
+      if (nullptr != output_tensor.data) {
+        delete[] reinterpret_cast<char*>(const_cast<void*>(output_tensor.data));
+        output_tensor.data = nullptr;
       }
-      ot.shape_len = 0;
-      ot.num_elements = 0;
+      output_tensor.shape_len = 0;
+      output_tensor.num_elements = 0;
     }
     delete[] resp->output_tensors.entries;
     resp->output_tensors.entries = nullptr;

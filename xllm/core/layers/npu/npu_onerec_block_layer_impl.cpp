@@ -671,6 +671,9 @@ NpuOneRecBlockLayerImpl::NpuOneRecBlockLayerImpl(const ModelContext& context,
   param_from_args(prefill_param_, args, parallel_args, /*is_prefill=*/true);
   param_from_args(prefill_param_atb_, args, parallel_args, /*is_prefill=*/true);
   prefill_param_atb_.matmulBackend = atb_speed::common::OpBackend::ATB;
+  param_from_args(
+      suffix_prefill_param_, args, parallel_args, /*is_prefill=*/true);
+  suffix_prefill_param_.isSuffixPrefill = true;
   param_from_args(decode_param_, args, parallel_args, /*is_prefill=*/false);
   if (use_legacy_onerec_prefill_only_contract() && is_decoder_) {
     param_from_args(decoder_prefill_only_decode_param_,
@@ -1359,7 +1362,49 @@ torch::Tensor NpuOneRecBlockLayerImpl::forward(
       ntokens < kOneRecAclnnAttentionLinearMinTokens;
 
   atb::Status st;
-  if (is_prefill) {
+  const bool is_suffix_prefill =
+      onerec_params->rec_stage ==
+      OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
+  if (is_suffix_prefill) {
+    CHECK(is_decoder_);
+    const auto* xattn_params = input_params.onerec_xattention_params();
+    CHECK(xattn_params != nullptr && suffix_prefill_param_.use_xattn);
+    const auto backend = use_atb_small_tokens ? prefill_param_atb_.matmulBackend
+                                              : prefill_param_.matmulBackend;
+    if (suffix_prefill_node_.operation == nullptr ||
+        suffix_prefill_param_.matmulBackend != backend) {
+      suffix_prefill_param_.matmulBackend = backend;
+      st = init_node(suffix_prefill_node_, suffix_prefill_param_);
+      CHECK_EQ(st, atb::NO_ERROR)
+          << "Failed to rebuild OneRec suffix-prefill node.";
+    }
+    if (suffix_prefill_param_.use_moe) {
+      build_decoder_moe_node_variant_pack(suffix_prefill_node_,
+                                          x,
+                                          attn_mask,
+                                          kv_cache,
+                                          input_params,
+                                          true,
+                                          false,
+                                          nullptr,
+                                          node_id,
+                                          expert_array);
+    } else {
+      build_decoder_node_variant_pack(suffix_prefill_node_,
+                                      x,
+                                      attn_mask,
+                                      kv_cache,
+                                      input_params,
+                                      true,
+                                      false,
+                                      nullptr,
+                                      node_id);
+    }
+    st = execute_node(suffix_prefill_node_, node_id + 2000, event, event_flag);
+    LOG_IF(FATAL, st != 0) << model_name_
+                           << " execute suffix-prefill layer fail, error code: "
+                           << st;
+  } else if (is_prefill) {
     if (is_decoder_) {
       if (is_first_prefill && encoder_output != nullptr &&
           use_legacy_onerec_prefill_only_contract()) {
@@ -1600,10 +1645,13 @@ void NpuOneRecBlockLayerImpl::build_decoder_moe_node_variant_pack(
       attn_mask,
       kv_cache,
       input_params,
-      (use_legacy_onerec_prefill_only_contract() && is_prefill &&
-       !is_first_prefill)
-          ? decoder_prefill_only_decode_param_
-          : (is_prefill ? prefill_param_ : decode_param_),
+      input_params.onerec_params()->rec_stage ==
+              OneRecModelInputParams::RecStage::SUFFIX_PREFILL
+          ? suffix_prefill_param_
+          : ((use_legacy_onerec_prefill_only_contract() && is_prefill &&
+              !is_first_prefill)
+                 ? decoder_prefill_only_decode_param_
+                 : (is_prefill ? prefill_param_ : decode_param_)),
       is_first_prefill,
       encoder_output,
       moe_tensor_start + 4);
@@ -1659,7 +1707,12 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
   auto k_cache = kv_cache.get_k_cache();
   auto v_cache = kv_cache.get_v_cache();
   const auto* onerec_xattn_params = input_params.onerec_xattention_params();
-  if (param.use_xattn && onerec_xattn_params != nullptr &&
+  if (param.isSuffixPrefill) {
+    k_cache = torch::Tensor();
+    v_cache = torch::Tensor();
+  }
+  if (!param.isSuffixPrefill && param.use_xattn &&
+      onerec_xattn_params != nullptr &&
       static_cast<size_t>(param.layerId) <
           onerec_xattn_params->unshared_k_caches.size() &&
       static_cast<size_t>(param.layerId) <
@@ -1712,7 +1765,7 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
   // Align with xllm_rec T5 prefill-only path: self-attn block tables are not
   // consumed during decoder prefill-only execution, so do not forward the
   // runtime empty [bs, 0] tensor to ATB.
-  if (!param.enableOneRecPrefillOnly &&
+  if (!param.isSuffixPrefill && !param.enableOneRecPrefillOnly &&
       input_params.attention.device.block_tables.defined()) {
     node.variantPack.inTensors.at(idx) = atb_speed::Utils::AtTensor2Tensor(
         input_params.attention.device.block_tables);
@@ -1722,7 +1775,7 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
   }
   idx++;
 
-  if (!param.enableOneRecPrefillOnly &&
+  if (!param.isSuffixPrefill && !param.enableOneRecPrefillOnly &&
       input_params.attention.device.new_cache_slots.defined()) {
     node.variantPack.inTensors.at(idx) = atb_speed::Utils::AtTensor2Tensor(
         input_params.attention.device.new_cache_slots);
@@ -1830,20 +1883,39 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
     CHECK_LT(static_cast<size_t>(param.layerId),
              onerec_xattn_params->shared_v_caches.size())
         << "Missing OneRec shared_v_caches for layer " << param.layerId;
-    CHECK(onerec_xattn_params->beam_width_tensor.defined())
-        << "OneRec xattention requires beam_width_tensor";
-    CHECK(onerec_xattn_params->current_round_tensor.defined())
-        << "OneRec xattention requires current_round_tensor";
+    if (!param.isSuffixPrefill) {
+      CHECK(onerec_xattn_params->beam_width_tensor.defined())
+          << "OneRec xattention requires beam_width_tensor";
+      CHECK(onerec_xattn_params->current_round_tensor.defined())
+          << "OneRec xattention requires current_round_tensor";
+    }
     node.variantPack.inTensors.at(idx++) = atb_speed::Utils::AtTensor2Tensor(
         onerec_xattn_params
             ->shared_k_caches[static_cast<size_t>(param.layerId)]);
     node.variantPack.inTensors.at(idx++) = atb_speed::Utils::AtTensor2Tensor(
         onerec_xattn_params
             ->shared_v_caches[static_cast<size_t>(param.layerId)]);
-    node.variantPack.inTensors.at(idx++) = atb_speed::Utils::AtTensor2Tensor(
-        onerec_xattn_params->beam_width_tensor);
-    node.variantPack.inTensors.at(idx++) = atb_speed::Utils::AtTensor2Tensor(
-        onerec_xattn_params->current_round_tensor);
+    if (param.isSuffixPrefill) {
+      const auto& counts =
+          onerec_xattn_params->fixed_prefix_candidate_counts_tensor;
+      const auto& lengths =
+          onerec_xattn_params->fixed_prefix_context_lengths_tensor;
+      for (const auto* metadata : {&counts, &lengths}) {
+        CHECK(metadata->defined());
+        CHECK_EQ(metadata->device(), device_);
+        CHECK_EQ(metadata->scalar_type(), torch::kInt32);
+        CHECK_EQ(metadata->dim(), 1);
+        CHECK(metadata->is_contiguous());
+        node.variantPack.inTensors.at(idx) =
+            atb_speed::Utils::AtTensor2Tensor(*metadata);
+        node.variantPack.inTensors.at(idx++).hostData = nullptr;
+      }
+    } else {
+      node.variantPack.inTensors.at(idx++) = atb_speed::Utils::AtTensor2Tensor(
+          onerec_xattn_params->beam_width_tensor);
+      node.variantPack.inTensors.at(idx++) = atb_speed::Utils::AtTensor2Tensor(
+          onerec_xattn_params->current_round_tensor);
+    }
   }
 
   if (param.use_xattn) {
@@ -1908,10 +1980,13 @@ void NpuOneRecBlockLayerImpl::build_decoder_node_variant_pack(
       attn_mask,
       kv_cache,
       input_params,
-      (use_legacy_onerec_prefill_only_contract() && is_prefill &&
-       !is_first_prefill)
-          ? decoder_prefill_only_decode_param_
-          : (is_prefill ? prefill_param_ : decode_param_),
+      input_params.onerec_params()->rec_stage ==
+              OneRecModelInputParams::RecStage::SUFFIX_PREFILL
+          ? suffix_prefill_param_
+          : ((use_legacy_onerec_prefill_only_contract() && is_prefill &&
+              !is_first_prefill)
+                 ? decoder_prefill_only_decode_param_
+                 : (is_prefill ? prefill_param_ : decode_param_)),
       is_first_prefill,
       encoder_output,
       static_cast<int32_t>(kOneRecWeightCountPerLayer));

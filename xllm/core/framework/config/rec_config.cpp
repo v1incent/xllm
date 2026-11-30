@@ -37,6 +37,10 @@ DEFINE_bool(enable_xattention_one_stage,
             "Whether to force xattention one-stage decode for rec "
             "multi-round mode.");
 
+DEFINE_bool(enable_onerec_fixed_prefix,
+            false,
+            "Run the OneRec service in fixed-prefix mode.");
+
 DEFINE_int32(max_decode_rounds,
              0,
              "Maximum number of decode rounds for multi-step decoding. "
@@ -113,6 +117,7 @@ namespace xllm {
 void RecConfig::from_flags() {
   XLLM_CONFIG_ASSIGN_FROM_FLAG(enable_rec_fast_sampler);
   XLLM_CONFIG_ASSIGN_FROM_FLAG(enable_rec_prefill_only);
+  XLLM_CONFIG_ASSIGN_FROM_FLAG(enable_onerec_fixed_prefix);
   XLLM_CONFIG_ASSIGN_FROM_FLAG(enable_xattention_one_stage);
   XLLM_CONFIG_ASSIGN_FROM_FLAG(max_decode_rounds);
   XLLM_CONFIG_ASSIGN_FROM_FLAG(enable_constrained_decoding);
@@ -135,6 +140,7 @@ void RecConfig::from_flags() {
 void RecConfig::from_json(const JsonReader& json) {
   XLLM_CONFIG_ASSIGN_FROM_JSON(enable_rec_fast_sampler);
   XLLM_CONFIG_ASSIGN_FROM_JSON(enable_rec_prefill_only);
+  XLLM_CONFIG_ASSIGN_FROM_JSON(enable_onerec_fixed_prefix);
   XLLM_CONFIG_ASSIGN_FROM_JSON(enable_xattention_one_stage);
   XLLM_CONFIG_ASSIGN_FROM_JSON(max_decode_rounds);
   XLLM_CONFIG_ASSIGN_FROM_JSON(enable_constrained_decoding);
@@ -160,6 +166,8 @@ void RecConfig::append_config_json(nlohmann::ordered_json& config_json) const {
       config_json, default_config, enable_rec_fast_sampler);
   APPEND_CONFIG_JSON_VALUE_IF_NOT_DEFAULT(
       config_json, default_config, enable_rec_prefill_only);
+  APPEND_CONFIG_JSON_VALUE_IF_NOT_DEFAULT(
+      config_json, default_config, enable_onerec_fixed_prefix);
   APPEND_CONFIG_JSON_VALUE_IF_NOT_DEFAULT(
       config_json, default_config, enable_xattention_one_stage);
   APPEND_CONFIG_JSON_VALUE_IF_NOT_DEFAULT(

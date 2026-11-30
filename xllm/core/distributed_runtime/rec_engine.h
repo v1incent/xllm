@@ -56,6 +56,10 @@ class RecEngine : public Engine {
 
   void set_rec_vocab_dict(std::shared_ptr<const RecVocabDict> rec_vocab_dict);
 
+  const std::shared_ptr<const RecVocabDict>& rec_vocab_dict() const {
+    return rec_vocab_dict_;
+  }
+
   void update_last_step_result(std::vector<Batch>& batch) override;
 
   std::vector<int64_t> get_active_activation_memory() const override;

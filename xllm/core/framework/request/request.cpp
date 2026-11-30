@@ -65,6 +65,10 @@ void Request::create_sequences_group() {
   sequence_params.bos_token_id = state_.bos_token_id;
   sequence_params.request_id = request_id_;
   sequence_params.sample_slots = &(state_.sample_slots);
+  sequence_params.fixed_prefix_candidates =
+      state_.fixed_prefix_candidates.has_value()
+          ? &state_.fixed_prefix_candidates.value()
+          : nullptr;
   sequence_params.sampling_param = &(state_.sampling_param);
   sequence_params.stopping_checker = &(state_.stopping_checker);
   sequence_params.json_object_grammar = state_.json_object_grammar;

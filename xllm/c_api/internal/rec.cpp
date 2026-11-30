@@ -211,6 +211,8 @@ XLLM_CAPI_EXPORT bool xllm_rec_initialize_with_devices(
     xllm::RecConfig::get_instance()
         .max_decode_rounds(xllm_init_options.max_decode_rounds)
         .enable_rec_prefill_only(xllm_init_options.enable_rec_prefill_only)
+        .enable_onerec_fixed_prefix(
+            xllm_init_options.enable_onerec_fixed_prefix)
         .enable_rec_fast_sampler(xllm_init_options.enable_rec_fast_sampler)
         .enable_constrained_decoding(
             xllm_init_options.enable_constrained_decoding)
@@ -277,6 +279,8 @@ XLLM_CAPI_EXPORT bool xllm_rec_initialize_with_devices(
         << "REC C API runtime config:"
         << ", enable_rec_prefill_only="
         << ::xllm::RecConfig::get_instance().enable_rec_prefill_only()
+        << ", enable_onerec_fixed_prefix="
+        << ::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix()
         << ", enable_constrained_decoding="
         << ::xllm::RecConfig::get_instance().enable_constrained_decoding()
         << ", enable_prefix_cache="

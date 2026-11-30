@@ -20,6 +20,7 @@ limitations under the License.
 #include <optional>
 #include <thread>
 
+#include "core/framework/state_dict/rec_vocab_dict.h"
 #include "framework/chat_template/jinja_chat_template.h"
 #include "framework/model/model_args.h"
 #include "framework/request/rec_type.h"
@@ -207,6 +208,7 @@ class RecMaster : public Master {
   ModelArgs model_args_;
   RecType rec_type_ = RecType::kNone;
   std::unique_ptr<ThreadPool> threadpool_;
+  std::shared_ptr<const RecVocabDict> fixed_prefix_vocab_dict_;
   std::unique_ptr<Tokenizer> tokenizer_;
   // chat template instance
   std::unique_ptr<JinjaChatTemplate> chat_template_;

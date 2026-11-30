@@ -25,6 +25,7 @@ limitations under the License.
 #include <utility>
 #include <vector>
 
+#include "core/framework/config/rec_config.h"
 #include "core/framework/model/rec_causal_lm.h"
 #include "models/model_registry.h"
 #include "models/rec/npu/onerec_npu_impl.h"
@@ -35,6 +36,10 @@ namespace xllm {
 class OneRecModelImpl final : public torch::nn::Module {
  public:
   explicit OneRecModelImpl(const ModelContext& context) {
+    CHECK(!::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() ||
+          context.get_model_args().use_absolute_position_embedding())
+        << "OneRec fixed-prefix shared-context optimization does not support "
+           "relative position bias: ordinary prefill causality is not proven.";
     hidden_size_ = context.get_model_args().hidden_size();
     options_ = context.get_tensor_options();
     shared_ = register_module("shared", layer::WordEmbedding(context));
@@ -88,7 +93,11 @@ class OneRecModelImpl final : public torch::nn::Module {
       const torch::Tensor& decoder_context =
           onerec_params->decoder_context_embedding;
 
-      if (!decoder_context.defined() && !cached_encoder_output.defined()) {
+      const bool is_suffix_prefill =
+          onerec_params->rec_stage ==
+          OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
+      if (!is_suffix_prefill && !decoder_context.defined() &&
+          !cached_encoder_output.defined()) {
         LOG(ERROR)
             << "OneRec decoder requires decoder_context_embedding or encoder "
                "output.";

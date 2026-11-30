@@ -1,0 +1,31 @@
+schema_version: 1
+suite_id: rec_functional_v1
+environment_id: hc100_cann9
+profiles:
+  init:
+    rec: {}
+  request:
+    three_sid: {}
+  workload:
+    serial: {repeat: 1, warmup: 0, timeout_ms: 120000, case_timeout_s: 600}
+  policy:
+    strict: {item_mode: exact, atol: 0.0, rtol: 0.0}
+cases:
+  - name: graph3
+    model: assets/model.json
+    dataset: assets/dataset/dataset.json
+    adapter: rec_tensors_v1
+    init_profile: rec
+    request_profile: three_sid
+    workload_profile: serial
+    check_policy: strict
+    matrix:
+      pipelines: [1, 2]
+      beam: [32, 128]
+    bindings:
+      pipelines: [init.rec_worker_max_concurrency]
+      beam:
+        - init.beam_width
+        - request.beam_width
+        - request.num_return_sequences
+        - request.top_logprobs
