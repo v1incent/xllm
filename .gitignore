@@ -23,6 +23,7 @@
 
 # tests
 /Testing*
+/tools/regression
 
 # rust
 Cargo.lock
