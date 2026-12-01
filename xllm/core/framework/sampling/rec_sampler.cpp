@@ -93,16 +93,20 @@ static inline void sample_top_candidates(const torch::Tensor& probs,
   CHECK_GT(top_count, 0) << "top_count must be positive";
 
   const int64_t batch_size = probs.size(0);
-  // Batch the fallback rows; keep stochastic rows in their original RNG order.
-  std::tie(*top_logprobs, *top_tokens) =
-      logprobs.topk(top_count, /*dim=*/-1, /*largest=*/true, /*sorted=*/true);
+  auto device = probs.device();
+  auto token_options =
+      torch::TensorOptions().dtype(torch::kLong).device(device);
+  auto logprob_options =
+      torch::TensorOptions().dtype(torch::kFloat32).device(device);
+  *top_tokens = torch::empty({batch_size, top_count}, token_options);
+  *top_logprobs = torch::empty({batch_size, top_count}, logprob_options);
 
   auto valid_counts = probs.gt(0).sum(/*dim=*/-1).to(torch::kCPU);
   for (int64_t row = 0; row < batch_size; ++row) {
-    const int64_t valid_count = valid_counts[row].item<int64_t>();
+    auto probs_row = probs[row];
+    auto logprobs_row = logprobs[row];
+    int64_t valid_count = valid_counts[row].item<int64_t>();
     if (valid_count >= top_count) {
-      auto probs_row = probs[row];
-      auto logprobs_row = logprobs[row];
       auto sampled = probs_row.multinomial(
           /*num_samples=*/top_count, /*replacement=*/false);
       auto sampled_logprobs = logprobs_row.gather(/*dim=*/-1, sampled);
@@ -113,6 +117,13 @@ static inline void sample_top_candidates(const torch::Tensor& probs,
       auto sorted_tokens = sampled.gather(/*dim=*/-1, sorted_order);
       (*top_tokens)[row].copy_(sorted_tokens);
       (*top_logprobs)[row].copy_(sorted_values);
+    } else {
+      torch::Tensor topk_values;
+      torch::Tensor topk_indices;
+      std::tie(topk_values, topk_indices) = logprobs_row.topk(
+          top_count, /*dim=*/-1, /*largest=*/true, /*sorted=*/true);
+      (*top_tokens)[row].copy_(topk_indices);
+      (*top_logprobs)[row].copy_(topk_values);
     }
   }
 }
