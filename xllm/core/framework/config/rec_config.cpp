@@ -220,13 +220,11 @@ void apply_onerec_async_perf_env_overrides() {
       << "Failed to enable async OneRec beam search";
   PCHECK(setenv("XLLM_ONEREC_XATTN_ASYNC_CACHE_SELECT", "1", 1) == 0)
       << "Failed to enable async OneRec cache select";
-#if defined(USE_NPU)
   // Set before the first NPU use: a shared queue serializes worker submissions.
   PCHECK(setenv("TASK_QUEUE_ENABLE", "1", /*overwrite=*/1) == 0)
       << "Failed to enable OneRec NPU task queues";
   PCHECK(setenv("PER_STREAM_QUEUE", "1", /*overwrite=*/1) == 0)
       << "Failed to enable per-stream OneRec NPU task queues";
-#endif
 }
 
 }  // namespace xllm
