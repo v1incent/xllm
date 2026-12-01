@@ -96,7 +96,8 @@ DEFINE_bool(enable_onerec_async_perf,
             false,
             "Defer OneRec stream synchronization until output consumption, and "
             "let the REC beam search and cache select kernels reuse a "
-            "persistent workspace without a per-call stream sync.");
+            "persistent workspace without a per-call stream sync. Enable "
+            "per-stream NPU task queues for concurrent worker submission.");
 DEFINE_bool(enable_onerec_multistream_core_split,
             false,
             "Assign core quotas to concurrent OneRec streams.");
@@ -219,6 +220,13 @@ void apply_onerec_async_perf_env_overrides() {
       << "Failed to enable async OneRec beam search";
   PCHECK(setenv("XLLM_ONEREC_XATTN_ASYNC_CACHE_SELECT", "1", 1) == 0)
       << "Failed to enable async OneRec cache select";
+#if defined(USE_NPU)
+  // Set before the first NPU use: a shared queue serializes worker submissions.
+  PCHECK(setenv("TASK_QUEUE_ENABLE", "1", /*overwrite=*/1) == 0)
+      << "Failed to enable OneRec NPU task queues";
+  PCHECK(setenv("PER_STREAM_QUEUE", "1", /*overwrite=*/1) == 0)
+      << "Failed to enable per-stream OneRec NPU task queues";
+#endif
 }
 
 }  // namespace xllm
