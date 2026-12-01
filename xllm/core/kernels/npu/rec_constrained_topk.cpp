@@ -43,18 +43,22 @@ bool enable_constrained_topk_trace() {
   return enabled;
 }
 
-bool env_enabled(const char* name) {
+bool env_enabled(const char* name, bool default_value = false) {
   const char* value = std::getenv(name);
   if (value == nullptr) {
-    return false;
+    return default_value;
   }
   return value[0] == '1' || value[0] == 't' || value[0] == 'T' ||
          value[0] == 'y' || value[0] == 'Y';
 }
 
 bool enable_fused_constrained_topk() {
-  static const bool enabled =
-      env_enabled("XLLM_ENABLE_ONEREC_FUSED_CONSTRAINED_TOPK");
+  // The fused aclnn kernel is the fast path for OneRec constrained top-k; the
+  // composite torch fallback costs several milliseconds per decode round.
+  // Keep it on by default and fall back automatically when the custom op is
+  // unavailable (see rec_constrained_topk below).
+  static const bool enabled = env_enabled(
+      "XLLM_ENABLE_ONEREC_FUSED_CONSTRAINED_TOPK", /*default_value=*/true);
   return enabled;
 }
 
