@@ -481,10 +481,12 @@ XLLM_CAPI_EXPORT XLLM_Response* xllm_rec_input_tensors_completions(
     }
     xllm::rec_infer_timing::begin_request(request_id);
     xllm::MMData input;
+    std::optional<std::vector<xllm::rec::FixedPrefixCandidate>>
+        tensor_candidates;
     std::string error;
     xllm::Timer timer;
     if (!xllm::helper::convert_c_infer_input_tensors_to_onerec_mm_data(
-            tensors, tensor_count, &input, &error)) {
+            tensors, tensor_count, &input, &error, &tensor_candidates)) {
       return xllm::helper::build_error_response(
           request_id, XLLM_StatusCode::kInvalidRequest, error);
     }
@@ -504,7 +506,8 @@ XLLM_CAPI_EXPORT XLLM_Response* xllm_rec_input_tensors_completions(
         input,
         nullptr,
         timeout_ms,
-        &params);
+        &params,
+        tensor_candidates.has_value() ? &*tensor_candidates : nullptr);
   } catch (const std::exception& error) {
     return xllm::helper::build_error_response(
         request_id, XLLM_StatusCode::kInternalError, error.what());

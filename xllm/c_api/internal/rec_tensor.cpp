@@ -25,6 +25,50 @@ namespace {
 constexpr const char* kOneRecSparseEmbeddingName = "sparse_embedding";
 constexpr const char* kOneRecDecoderContextEmbeddingName =
     "decoder_context_embedding";
+constexpr const char* kOneRecFixedPrefixSidsName = "fixed_prefix_sids";
+
+bool parse_fixed_prefix_sids(const XLLM_InferInputTensorDesc& tensor,
+                             std::vector<rec::FixedPrefixCandidate>* candidates,
+                             std::string* error_info) {
+  const auto reject = [error_info](const char* message) {
+    if (error_info != nullptr) {
+      *error_info = message;
+    }
+    return false;
+  };
+  if (tensor.data_type != static_cast<int32_t>(proto::DataType::INT32)) {
+    return reject("fixed_prefix_sids must use INT32");
+  }
+  if (tensor.shape == nullptr || tensor.shape_len != 2 ||
+      tensor.shape[1] != 2) {
+    return reject("fixed_prefix_sids must have shape [P,2]");
+  }
+  const int64_t count = tensor.shape[0];
+  if (count <= 0 || count > std::numeric_limits<int32_t>::max() / 2) {
+    return reject(
+        "fixed_prefix_sids requires a positive P within the suffix token "
+        "range");
+  }
+  if (tensor.data == nullptr ||
+      tensor.num_elements != static_cast<size_t>(count) * 2) {
+    return reject(
+        "fixed_prefix_sids has null data or a mismatched element count");
+  }
+  candidates->reserve(static_cast<size_t>(count));
+  const char* data = static_cast<const char*>(tensor.data);
+  for (int64_t row = 0; row < count; ++row) {
+    int32_t pair[2];
+    std::memcpy(
+        pair, data + static_cast<size_t>(row) * sizeof(pair), sizeof(pair));
+    candidates->emplace_back(
+        rec::FixedPrefixCandidate{pair[0],
+                                  pair[1],
+                                  std::numeric_limits<float>::quiet_NaN(),
+                                  std::numeric_limits<float>::quiet_NaN(),
+                                  static_cast<uint32_t>(row)});
+  }
+  return true;
+}
 
 int64_t infer_input_tensor_desc_numel(const int64_t* shape, size_t rank) {
   if (shape == nullptr || rank == 0) {
@@ -353,7 +397,11 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
     const XLLM_InferInputTensorDesc* tensors,
     size_t tensor_count,
     xllm::MMData* mm_data,
-    std::string* error_info) {
+    std::string* error_info,
+    std::optional<std::vector<rec::FixedPrefixCandidate>>* tensor_candidates) {
+  if (tensor_candidates != nullptr) {
+    tensor_candidates->reset();
+  }
   if (mm_data == nullptr) {
     if (error_info != nullptr) {
       *error_info = "mm_data is null";
@@ -372,6 +420,7 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
   xllm::MMDict mm_dict;
   mm_dict.reserve(tensor_count);
   bool has_sparse_embedding = false;
+  std::optional<std::vector<rec::FixedPrefixCandidate>> parsed_candidates;
 
   for (size_t index = 0; index < tensor_count; ++index) {
     const XLLM_InferInputTensorDesc& tensor_desc = tensors[index];
@@ -380,6 +429,22 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
         *error_info = "tensor has empty or null name";
       }
       return false;
+    }
+    // SID control data must not enter the floating-point embedding converter.
+    if (strcmp(tensor_desc.name, kOneRecFixedPrefixSidsName) == 0) {
+      if (tensor_candidates == nullptr || parsed_candidates.has_value()) {
+        if (error_info != nullptr) {
+          *error_info =
+              "fixed_prefix_sids is duplicated or has no candidate output";
+        }
+        return false;
+      }
+      std::vector<rec::FixedPrefixCandidate> candidates;
+      if (!parse_fixed_prefix_sids(tensor_desc, &candidates, error_info)) {
+        return false;
+      }
+      parsed_candidates = std::move(candidates);
+      continue;
     }
     if (tensor_desc.shape == nullptr || tensor_desc.shape_len != 2) {
       if (error_info != nullptr) {
@@ -473,6 +538,9 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
   }
 
   *mm_data = xllm::MMData(xllm::MMType::EMBEDDING, mm_dict);
+  if (tensor_candidates != nullptr) {
+    *tensor_candidates = std::move(parsed_candidates);
+  }
   return true;
 }
 

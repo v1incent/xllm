@@ -21,6 +21,7 @@ limitations under the License.
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -117,10 +118,12 @@ void set_init_options(BackendType backend_type,
 /**
  * @brief Transfer C API request params to xLLM internal request params
  */
-bool transfer_request_params(InferenceType inference_type,
-                             const XLLM_RequestParams* request_params,
-                             xllm::RequestParams* xllm_request_params,
-                             std::string* error_message = nullptr);
+bool transfer_request_params(
+    InferenceType inference_type,
+    const XLLM_RequestParams* request_params,
+    xllm::RequestParams* xllm_request_params,
+    std::string* error_message = nullptr,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates = nullptr);
 
 /**
  * @brief Build error response for failed inference requests
@@ -144,7 +147,9 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
     const XLLM_InferInputTensorDesc* tensors,
     size_t tensor_count,
     MMData* mm_data,
-    std::string* error_info);
+    std::string* error_info,
+    std::optional<std::vector<rec::FixedPrefixCandidate>>* tensor_candidates =
+        nullptr);
 
 bool populate_raw_output_tensors(InferenceType inference_type,
                                  const RequestOutput& output,
@@ -165,7 +170,8 @@ XLLM_Response* handle_inference_request(
     const InputType& input,
     void* extra,
     uint32_t timeout_ms,
-    const XLLM_RequestParams* request_params);
+    const XLLM_RequestParams* request_params,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates = nullptr);
 
 /**
  * @brief Safely free all memory allocated in XLLM_Response

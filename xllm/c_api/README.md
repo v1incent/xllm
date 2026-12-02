@@ -15,11 +15,34 @@ Fixed-prefix mode is disabled by default. For the NPU OneRec xattention path,
 set `XLLM_InitOptions::enable_onerec_fixed_prefix` before initializing the
 handler, and configure the model's constrained-decoding vocabulary.
 
-Each request must provide `fixed_prefix_candidate_count > 0` and two arrays
-of that length: `fixed_prefix_sid1` and `fixed_prefix_sid2`. The C API copies
-the arrays into request-owned storage. Both SID values must be within the
-model vocabulary. Scores are computed by the model; external prefix scores
-and a request-level mode switch are not accepted.
+New callers pass one `fixed_prefix_sids` tensor to
+`xllm_rec_input_tensors_completions` alongside the embedding tensors. Its raw
+dtype is INT32 (`xllm.proto.DataType` value `6`), its shape is `[P,2]`, and
+`num_elements` is `2 * P`. Rows are consecutive `[sid1,sid2]` pairs in
+row-major CPU memory. `P` must be positive and within the suffix token range.
+Candidate count is derived from the shape; callers do not set candidate count
+or SID pointer fields in `XLLM_RequestParams`.
+
+The C API copies the integer pairs into request-owned storage without floating
+conversion. Both SID values must be within the model vocabulary. Scores are
+computed by the model; external prefix scores and a request-level mode switch
+are not accepted. Unknown names, duplicate SID tensors, non-INT32 data, malformed
+shapes, null buffers, and element-count mismatches are invalid requests.
+
+```cpp
+const int32_t pairs[] = {sid1_a, sid2_a, sid1_b, sid2_b};
+const int64_t shape[] = {2, 2};
+const XLLM_InferInputTensorDesc prefixes{
+    "fixed_prefix_sids", 6, shape, 2, pairs, 4};
+// Append prefixes to the existing embedding descriptors, then call
+// xllm_rec_input_tensors_completions with default-initialized request params.
+```
+
+The legacy `fixed_prefix_candidate_count`, `fixed_prefix_sid1`, and
+`fixed_prefix_sid2` fields remain supported and retain the ABI 2 layout.
+Do not provide them together with `fixed_prefix_sids`; conflicting sources are
+rejected. Earlier ABI 2 libraries do not support the tensor protocol, so callers
+must also verify the released library version, not just the ABI macro.
 
 Duplicate prefixes are removed in input order. Prefixes without a legal
 SID3 are filtered. If none remain, the request succeeds with no choices and
@@ -32,9 +55,9 @@ legal completions; consumers must use the returned lengths, not the requested
 width. The three token log probabilities use full-vocabulary normalization,
 and global TopB selection preserves stable tie ordering.
 
-When fixed-prefix mode is disabled, omit the candidate arrays and keep their
-count at zero. Fixed-prefix and normal handlers should run in separate
-processes because REC configuration is process-global.
+When fixed-prefix mode is disabled, omit the SID tensor and legacy candidate
+arrays, keeping their count at zero. Fixed-prefix and normal handlers should
+run in separate processes because REC configuration is process-global.
 
 ### Build Command
 

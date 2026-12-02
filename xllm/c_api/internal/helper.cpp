@@ -105,10 +105,12 @@ void set_init_options(BackendType backend_type,
   return;
 }
 
-bool transfer_request_params(InferenceType inference_type,
-                             const XLLM_RequestParams* request_params,
-                             xllm::RequestParams* xllm_request_params,
-                             std::string* error_message) {
+bool transfer_request_params(
+    InferenceType inference_type,
+    const XLLM_RequestParams* request_params,
+    xllm::RequestParams* xllm_request_params,
+    std::string* error_message,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates) {
   XLLM_RequestParams final_request_params{};
   if (nullptr == request_params) {
     if (inference_type == InferenceType::LLM_COMPLETIONS ||
@@ -158,43 +160,61 @@ bool transfer_request_params(InferenceType inference_type,
     return false;
   };
   xllm_request_params->fixed_prefix_candidates.reset();
-  const bool has_candidates =
+  const bool has_legacy_candidates =
       final_request_params.fixed_prefix_candidate_count > 0 ||
       final_request_params.fixed_prefix_sid1 != nullptr ||
       final_request_params.fixed_prefix_sid2 != nullptr;
+  if (has_legacy_candidates && tensor_candidates != nullptr) {
+    return reject(
+        "fixed_prefix_sids cannot be combined with legacy candidate arrays");
+  }
+  const bool has_candidates =
+      has_legacy_candidates || tensor_candidates != nullptr;
   const bool is_rec = inference_type == InferenceType::REC_COMPLETIONS;
   const bool fixed_prefix_enabled =
       is_rec && RecConfig::get_instance().enable_onerec_fixed_prefix();
   if (has_candidates != fixed_prefix_enabled) {
     return reject(
         fixed_prefix_enabled
-            ? "fixed-prefix service requires candidate arrays"
+            ? "fixed-prefix service requires candidates"
             : "fixed-prefix candidates require a fixed-prefix REC service");
   }
   if (!has_candidates) {
     return true;
   }
-  const uint32_t count = final_request_params.fixed_prefix_candidate_count;
-  if (count == 0 || final_request_params.fixed_prefix_sid1 == nullptr ||
-      final_request_params.fixed_prefix_sid2 == nullptr) {
-    return reject(
-        "fixed-prefix candidates require a positive count and both arrays");
+  const size_t max_candidates =
+      static_cast<size_t>(std::numeric_limits<int32_t>::max() / 2);
+  if (tensor_candidates != nullptr) {
+    if (tensor_candidates->empty() ||
+        tensor_candidates->size() > max_candidates) {
+      return reject(
+          "fixed_prefix_sids requires a positive count within the suffix "
+          "range");
+    }
+    xllm_request_params->fixed_prefix_candidates = *tensor_candidates;
+  } else {
+    const uint32_t count = final_request_params.fixed_prefix_candidate_count;
+    if (count == 0 || final_request_params.fixed_prefix_sid1 == nullptr ||
+        final_request_params.fixed_prefix_sid2 == nullptr) {
+      return reject(
+          "fixed-prefix candidates require a positive count and both arrays");
+    }
+    if (count > max_candidates) {
+      return reject(
+          "fixed-prefix candidate count exceeds the suffix token range");
+    }
+    std::vector<rec::FixedPrefixCandidate> candidates;
+    candidates.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      candidates.emplace_back(
+          rec::FixedPrefixCandidate{final_request_params.fixed_prefix_sid1[i],
+                                    final_request_params.fixed_prefix_sid2[i],
+                                    std::numeric_limits<float>::quiet_NaN(),
+                                    std::numeric_limits<float>::quiet_NaN(),
+                                    i});
+    }
+    xllm_request_params->fixed_prefix_candidates = std::move(candidates);
   }
-  if (count > static_cast<uint32_t>(std::numeric_limits<int32_t>::max() / 2)) {
-    return reject(
-        "fixed-prefix candidate count exceeds the suffix token range");
-  }
-  std::vector<rec::FixedPrefixCandidate> candidates;
-  candidates.reserve(count);
-  for (uint32_t i = 0; i < count; ++i) {
-    candidates.emplace_back(
-        rec::FixedPrefixCandidate{final_request_params.fixed_prefix_sid1[i],
-                                  final_request_params.fixed_prefix_sid2[i],
-                                  std::numeric_limits<float>::quiet_NaN(),
-                                  std::numeric_limits<float>::quiet_NaN(),
-                                  i});
-  }
-  xllm_request_params->fixed_prefix_candidates = std::move(candidates);
   xllm_request_params->n = 1;
   xllm_request_params->best_of = 1;
   xllm_request_params->beam_width =
@@ -404,7 +424,8 @@ XLLM_Response* handle_inference_request(
     const InputType& input,
     void* extra,
     uint32_t timeout_ms,
-    const XLLM_RequestParams* request_params) {
+    const XLLM_RequestParams* request_params,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates) {
   CHECK(nullptr != handler);
 
   const std::string request_id = resolve_request_id(request_params);
@@ -427,7 +448,8 @@ XLLM_Response* handle_inference_request(
   if (!transfer_request_params(inference_type,
                                request_params,
                                &xllm_request_params,
-                               &request_params_error)) {
+                               &request_params_error,
+                               tensor_candidates)) {
     return build_error_response(
         request_id, XLLM_StatusCode::kInvalidRequest, request_params_error);
   }
@@ -588,7 +610,8 @@ template XLLM_Response* handle_inference_request<XLLM_REC_Handler, MMData>(
     const MMData&,
     void*,
     uint32_t,
-    const XLLM_RequestParams*);
+    const XLLM_RequestParams*,
+    const std::vector<rec::FixedPrefixCandidate>*);
 
 void xllm_free_response(XLLM_Response* resp) {
   if (nullptr == resp) {
@@ -874,7 +897,8 @@ template XLLM_Response* handle_inference_request<XLLM_LLM_Handler, const char*>(
     const char* const& input,
     void* extra,
     uint32_t timeout_ms,
-    const XLLM_RequestParams* request_params);
+    const XLLM_RequestParams* request_params,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates);
 
 // 2. LLM Handler + std::vector<xllm::Message> (chat completions)
 template XLLM_Response*
@@ -885,7 +909,8 @@ handle_inference_request<XLLM_LLM_Handler, std::vector<xllm::Message>>(
     const std::vector<xllm::Message>& input,
     void* extra,
     uint32_t timeout_ms,
-    const XLLM_RequestParams* request_params);
+    const XLLM_RequestParams* request_params,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates);
 
 // 3. REC Handler + const char* (REC completions)
 template XLLM_Response* handle_inference_request<XLLM_REC_Handler, const char*>(
@@ -895,7 +920,8 @@ template XLLM_Response* handle_inference_request<XLLM_REC_Handler, const char*>(
     const char* const& input,
     void* extra,
     uint32_t timeout_ms,
-    const XLLM_RequestParams* request_params);
+    const XLLM_RequestParams* request_params,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates);
 
 // 4. REC Handler + std::vector<xllm::Message> (REC chat completions)
 template XLLM_Response*
@@ -906,7 +932,8 @@ handle_inference_request<XLLM_REC_Handler, std::vector<xllm::Message>>(
     const std::vector<xllm::Message>& input,
     void* extra,
     uint32_t timeout_ms,
-    const XLLM_RequestParams* request_params);
+    const XLLM_RequestParams* request_params,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates);
 
 // 5. REC Handler + std::vector<int> (chat completions)
 template XLLM_Response*
@@ -917,6 +944,7 @@ handle_inference_request<XLLM_REC_Handler, std::vector<int>>(
     const std::vector<int>& input,
     void* extra,
     uint32_t timeout_ms,
-    const XLLM_RequestParams* request_params);
+    const XLLM_RequestParams* request_params,
+    const std::vector<rec::FixedPrefixCandidate>* tensor_candidates);
 }  // namespace helper
 }  // namespace xllm
