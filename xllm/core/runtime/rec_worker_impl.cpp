@@ -1169,6 +1169,8 @@ bool RecWorkerImpl::OneRecXAttentionWorkPipeline::can_use_device_constraints(
     int32_t current_step,
     int32_t beam_width) const {
 #if defined(USE_NPU)
+  // Preserve CANN8 beam candidate selection: temperature scales scores, not
+  // RNG.
   return !is_onerec_single_step_mode() &&
          RecConfig::get_instance().enable_constrained_decoding() &&
          constraint_device_tensors_.initialized && current_step >= 0 &&
@@ -1178,8 +1180,6 @@ bool RecWorkerImpl::OneRecXAttentionWorkPipeline::can_use_device_constraints(
          sampling_params.selected_token_idxes.numel() ==
              sampling_params.sample_idxes.numel() &&
          sampling_params.do_sample.defined() &&
-         sampling_params.all_greedy_sample &&
-         !sampling_params.all_random_sample &&
          sampling_params.use_beam_search && sampling_params.logprobs &&
          sampling_params.max_top_logprobs > 0 &&
          sampling_params.max_top_logprobs == beam_width &&
@@ -1607,6 +1607,9 @@ RecWorkerImpl::OneRecXAttentionWorkPipeline::prepare_filter_mask_async(
   filter_mask_threadpool_->schedule(
       [this, generated_tokens, promise = std::move(promise)]() mutable {
         try {
+          runtime_.worker.device_.set_device();
+          // The future only orders host work. Produce on the consuming stream.
+          auto stream_guard = runtime_.stream->set_stream_guard();
           auto filter_mask =
               constrained_decoding_->generate_mask(generated_tokens);
           promise.setValue(filter_mask);
