@@ -57,10 +57,6 @@ void SequencesGroup::add() {
 }
 
 bool SequencesGroup::finished() const {
-  if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() &&
-      !sequences_.empty() && sequences_.front()->has_beam_result()) {
-    return true;
-  }
   if (sequences_.size() < sequence_params_.best_of) {
     return false;
   }
