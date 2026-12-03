@@ -28,7 +28,7 @@ extern "C" {
 #define XLLM_META_STRING_FIELD_MAX_LEN 128
 
 // Major version of the public C ABI. A mismatch requires recompilation.
-#define XLLM_C_ABI_VERSION_MAJOR 2
+#define XLLM_C_ABI_VERSION_MAJOR 1
 
 // Export Macro Definition
 #ifndef XLLM_CAPI_EXPORT

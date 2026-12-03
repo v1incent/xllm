@@ -4135,17 +4135,6 @@ std::optional<ForwardOutput> RecWorkerImpl::OneRecFixedPrefixWorkPipeline::step(
     candidates[row].logp2 = logp2_accessor[row];
   }
 
-  const int64_t sample_width = std::min<int64_t>(result_width, vocab_size);
-  auto sample_topk = sid3_logprobs_full.topk(
-      sample_width, /*dim=*/1, /*largest=*/true, /*sorted=*/true);
-  SampleOutput sample_output;
-  sample_output.top_logprobs = std::get<0>(sample_topk);
-  sample_output.top_tokens = std::get<1>(sample_topk).to(torch::kLong);
-  sample_output.next_tokens =
-      sample_output.top_tokens.select(/*dim=*/1, /*index=*/0);
-  sample_output.logprobs =
-      sample_output.top_logprobs.select(/*dim=*/1, /*index=*/0).contiguous();
-
   const auto& vocab_dict = runtime_.worker.rec_vocab_dict_;
   CHECK(vocab_dict != nullptr);
   rec::FixedPrefixSelectionInput selection;
@@ -4254,7 +4243,6 @@ std::optional<ForwardOutput> RecWorkerImpl::OneRecFixedPrefixWorkPipeline::step(
                     REC_TOKEN_SIZE});
   output.beam_search_output.out_logprobs =
       torch::tensor(output_scores, torch::kFloat32);
-  output.sample_output = std::move(sample_output);
   output.logprobs = true;
   output.max_top_logprobs = result_width;
   runtime_.stream->synchronize();
