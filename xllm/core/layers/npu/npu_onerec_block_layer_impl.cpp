@@ -672,8 +672,8 @@ NpuOneRecBlockLayerImpl::NpuOneRecBlockLayerImpl(const ModelContext& context,
   param_from_args(prefill_param_atb_, args, parallel_args, /*is_prefill=*/true);
   prefill_param_atb_.matmulBackend = atb_speed::common::OpBackend::ATB;
   param_from_args(
-      suffix_prefill_param_, args, parallel_args, /*is_prefill=*/true);
-  suffix_prefill_param_.isSuffixPrefill = true;
+      fixed_prefix_prefill_param_, args, parallel_args, /*is_prefill=*/true);
+  fixed_prefix_prefill_param_.isSuffixPrefill = true;
   param_from_args(decode_param_, args, parallel_args, /*is_prefill=*/false);
   if (use_legacy_onerec_prefill_only_contract() && is_decoder_) {
     param_from_args(decoder_prefill_only_decode_param_,
@@ -1368,18 +1368,18 @@ torch::Tensor NpuOneRecBlockLayerImpl::forward(
   if (is_fixed_prefix_prefill) {
     CHECK(is_decoder_);
     const auto* xattn_params = input_params.onerec_xattention_params();
-    CHECK(xattn_params != nullptr && suffix_prefill_param_.use_xattn);
+    CHECK(xattn_params != nullptr && fixed_prefix_prefill_param_.use_xattn);
     const auto backend = use_atb_small_tokens ? prefill_param_atb_.matmulBackend
                                               : prefill_param_.matmulBackend;
-    if (suffix_prefill_node_.operation == nullptr ||
-        suffix_prefill_param_.matmulBackend != backend) {
-      suffix_prefill_param_.matmulBackend = backend;
-      st = init_node(suffix_prefill_node_, suffix_prefill_param_);
+    if (fixed_prefix_prefill_node_.operation == nullptr ||
+        fixed_prefix_prefill_param_.matmulBackend != backend) {
+      fixed_prefix_prefill_param_.matmulBackend = backend;
+      st = init_node(fixed_prefix_prefill_node_, fixed_prefix_prefill_param_);
       CHECK_EQ(st, atb::NO_ERROR)
           << "Failed to rebuild OneRec fixed-prefix prefill node.";
     }
-    if (suffix_prefill_param_.use_moe) {
-      build_decoder_moe_node_variant_pack(suffix_prefill_node_,
+    if (fixed_prefix_prefill_param_.use_moe) {
+      build_decoder_moe_node_variant_pack(fixed_prefix_prefill_node_,
                                           x,
                                           attn_mask,
                                           kv_cache,
@@ -1390,7 +1390,7 @@ torch::Tensor NpuOneRecBlockLayerImpl::forward(
                                           node_id,
                                           expert_array);
     } else {
-      build_decoder_node_variant_pack(suffix_prefill_node_,
+      build_decoder_node_variant_pack(fixed_prefix_prefill_node_,
                                       x,
                                       attn_mask,
                                       kv_cache,
@@ -1400,7 +1400,8 @@ torch::Tensor NpuOneRecBlockLayerImpl::forward(
                                       nullptr,
                                       node_id);
     }
-    st = execute_node(suffix_prefill_node_, node_id + 2000, event, event_flag);
+    st = execute_node(
+        fixed_prefix_prefill_node_, node_id + 2000, event, event_flag);
     LOG_IF(FATAL, st != 0)
         << model_name_
         << " execute fixed-prefix prefill layer fail, error code: " << st;
@@ -1647,7 +1648,7 @@ void NpuOneRecBlockLayerImpl::build_decoder_moe_node_variant_pack(
       input_params,
       input_params.onerec_params()->rec_stage ==
               OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL
-          ? suffix_prefill_param_
+          ? fixed_prefix_prefill_param_
           : ((use_legacy_onerec_prefill_only_contract() && is_prefill &&
               !is_first_prefill)
                  ? decoder_prefill_only_decode_param_
@@ -1982,7 +1983,7 @@ void NpuOneRecBlockLayerImpl::build_decoder_node_variant_pack(
       input_params,
       input_params.onerec_params()->rec_stage ==
               OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL
-          ? suffix_prefill_param_
+          ? fixed_prefix_prefill_param_
           : ((use_legacy_onerec_prefill_only_contract() && is_prefill &&
               !is_first_prefill)
                  ? decoder_prefill_only_decode_param_
