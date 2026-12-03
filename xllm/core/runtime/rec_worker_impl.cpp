@@ -3824,42 +3824,21 @@ std::optional<ForwardOutput> RecWorkerImpl::OneRecFixedPrefixWorkPipeline::step(
   }
   CHECK(!candidates.empty());
 
-  const size_t request_count =
-      params.fixed_prefix_candidate_counts.empty()
-          ? std::max<size_t>(1, params.fixed_prefix_candidates.size())
-          : params.fixed_prefix_candidate_counts.size();
-  std::vector<int32_t> candidate_offsets(request_count);
-  std::vector<int32_t> candidate_counts(request_count);
-  std::vector<int32_t> result_widths(request_count, 1);
-  if (!params.fixed_prefix_candidate_counts.empty()) {
-    CHECK_EQ(params.fixed_prefix_candidate_offsets.size(), request_count);
-    CHECK_EQ(params.fixed_prefix_candidates.size(), request_count);
-    CHECK_EQ(params.fixed_prefix_result_widths.size(), request_count);
-    candidate_offsets = params.fixed_prefix_candidate_offsets;
-    candidate_counts = params.fixed_prefix_candidate_counts;
-    result_widths = params.fixed_prefix_result_widths;
-    for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
-      CHECK_EQ(candidate_counts[request_idx],
-               static_cast<int32_t>(
-                   params.fixed_prefix_candidates[request_idx].size()));
-      CHECK_GT(result_widths[request_idx], 0);
-    }
-  } else {
-    int32_t offset = 0;
-    for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
-      candidate_offsets[request_idx] = offset;
-      candidate_counts[request_idx] =
-          params.fixed_prefix_candidates.empty()
-              ? static_cast<int32_t>(candidates.size())
-              : static_cast<int32_t>(
-                    params.fixed_prefix_candidates[request_idx].size());
-      offset += candidate_counts[request_idx];
-    }
-    result_widths[0] = get_requested_beam_result_width(
-        mutable_input.sampling_params,
-        mutable_input.step_meta() != nullptr
-            ? std::max<int32_t>(1, mutable_input.step_meta()->beam_width)
-            : std::max<int32_t>(1, runtime_.worker.options_.beam_width()));
+  CHECK(!params.fixed_prefix_candidate_counts.empty())
+      << "Fixed-prefix pipeline requires candidate metadata from the batch "
+         "builder.";
+  const size_t request_count = params.fixed_prefix_candidate_counts.size();
+  CHECK_EQ(params.fixed_prefix_candidate_offsets.size(), request_count);
+  CHECK_EQ(params.fixed_prefix_candidates.size(), request_count);
+  CHECK_EQ(params.fixed_prefix_result_widths.size(), request_count);
+  const auto& candidate_offsets = params.fixed_prefix_candidate_offsets;
+  const auto& candidate_counts = params.fixed_prefix_candidate_counts;
+  const auto& result_widths = params.fixed_prefix_result_widths;
+  for (size_t request_idx = 0; request_idx < request_count; ++request_idx) {
+    CHECK_EQ(candidate_counts[request_idx],
+             static_cast<int32_t>(
+                 params.fixed_prefix_candidates[request_idx].size()));
+    CHECK_GT(result_widths[request_idx], 0);
   }
   CHECK_EQ(candidate_offsets.front(), 0);
   int32_t candidate_end = 0;
