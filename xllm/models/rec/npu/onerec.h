@@ -93,10 +93,10 @@ class OneRecModelImpl final : public torch::nn::Module {
       const torch::Tensor& decoder_context =
           onerec_params->decoder_context_embedding;
 
-      const bool is_suffix_prefill =
+      const bool is_fixed_prefix_prefill =
           onerec_params->rec_stage ==
-          OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
-      if (!is_suffix_prefill && !decoder_context.defined() &&
+          OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL;
+      if (!is_fixed_prefix_prefill && !decoder_context.defined() &&
           !cached_encoder_output.defined()) {
         LOG(ERROR)
             << "OneRec decoder requires decoder_context_embedding or encoder "

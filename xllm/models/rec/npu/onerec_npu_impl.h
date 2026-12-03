@@ -214,11 +214,11 @@ class OneRecStackImpl : public torch::nn::Module {
     CHECK(onerec_params != nullptr) << "OneRec requires onerec_params().";
 
     const auto* onerec_xattn_params = input_params.onerec_xattention_params();
-    const bool is_suffix_prefill =
+    const bool is_fixed_prefix_prefill =
         onerec_params->rec_stage ==
-        OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
+        OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL;
     int64_t fixed_context_length = 0;
-    if (is_suffix_prefill) {
+    if (is_fixed_prefix_prefill) {
       CHECK(is_decoder_ && onerec_xattn_params != nullptr);
       CHECK(use_absolute_position_embedding_)
           << "Unsupported relative-position OneRec fixed-prefix optimization: "
@@ -303,7 +303,7 @@ class OneRecStackImpl : public torch::nn::Module {
         onerec_xattn_params != nullptr;
     int64_t query_length = 0;
     int64_t key_length = 0;
-    if (is_suffix_prefill) {
+    if (is_fixed_prefix_prefill) {
       query_length = 2;
       key_length = fixed_context_length + query_length;
     } else if (!is_xattn_decode) {
@@ -344,7 +344,7 @@ class OneRecStackImpl : public torch::nn::Module {
     // XAttention decode uses PA caches and device-side sequence metadata, so
     // the block layer can use its fixed placeholder instead of a length-sized
     // position-bias/mask tensor.
-    if (is_suffix_prefill) {
+    if (is_fixed_prefix_prefill) {
       auto mask = torch::zeros({num_heads_per_rank_, query_length, key_length},
                                h.options());
       mask.select(1, 0).select(1, key_length - 1).fill_(-9984.0f);

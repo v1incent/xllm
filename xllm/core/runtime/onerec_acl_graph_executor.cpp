@@ -533,7 +533,7 @@ class OneRecAclGraphExecutor::Impl final {
       return false;
     }
     if (onerec_params->rec_stage ==
-        OneRecModelInputParams::RecStage::SUFFIX_PREFILL) {
+        OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL) {
       return false;
     }
     if (onerec_params->rec_stage == OneRecModelInputParams::RecStage::PREFILL) {
@@ -549,7 +549,7 @@ class OneRecAclGraphExecutor::Impl final {
     const auto* onerec_params = params.onerec_params();
     CHECK(onerec_params != nullptr);
     if (onerec_params->rec_stage ==
-        OneRecModelInputParams::RecStage::SUFFIX_PREFILL) {
+        OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL) {
       COUNTER_INC(num_model_execution_total_eager);
       return model_->forward(tokens, positions, kv_caches, params);
     }

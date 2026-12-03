@@ -1362,10 +1362,10 @@ torch::Tensor NpuOneRecBlockLayerImpl::forward(
       ntokens < kOneRecAclnnAttentionLinearMinTokens;
 
   atb::Status st;
-  const bool is_suffix_prefill =
+  const bool is_fixed_prefix_prefill =
       onerec_params->rec_stage ==
-      OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
-  if (is_suffix_prefill) {
+      OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL;
+  if (is_fixed_prefix_prefill) {
     CHECK(is_decoder_);
     const auto* xattn_params = input_params.onerec_xattention_params();
     CHECK(xattn_params != nullptr && suffix_prefill_param_.use_xattn);
@@ -1376,7 +1376,7 @@ torch::Tensor NpuOneRecBlockLayerImpl::forward(
       suffix_prefill_param_.matmulBackend = backend;
       st = init_node(suffix_prefill_node_, suffix_prefill_param_);
       CHECK_EQ(st, atb::NO_ERROR)
-          << "Failed to rebuild OneRec suffix-prefill node.";
+          << "Failed to rebuild OneRec fixed-prefix prefill node.";
     }
     if (suffix_prefill_param_.use_moe) {
       build_decoder_moe_node_variant_pack(suffix_prefill_node_,
@@ -1401,9 +1401,9 @@ torch::Tensor NpuOneRecBlockLayerImpl::forward(
                                       node_id);
     }
     st = execute_node(suffix_prefill_node_, node_id + 2000, event, event_flag);
-    LOG_IF(FATAL, st != 0) << model_name_
-                           << " execute suffix-prefill layer fail, error code: "
-                           << st;
+    LOG_IF(FATAL, st != 0)
+        << model_name_
+        << " execute fixed-prefix prefill layer fail, error code: " << st;
   } else if (is_prefill) {
     if (is_decoder_) {
       if (is_first_prefill && encoder_output != nullptr &&
@@ -1646,7 +1646,7 @@ void NpuOneRecBlockLayerImpl::build_decoder_moe_node_variant_pack(
       kv_cache,
       input_params,
       input_params.onerec_params()->rec_stage ==
-              OneRecModelInputParams::RecStage::SUFFIX_PREFILL
+              OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL
           ? suffix_prefill_param_
           : ((use_legacy_onerec_prefill_only_contract() && is_prefill &&
               !is_first_prefill)
@@ -1981,7 +1981,7 @@ void NpuOneRecBlockLayerImpl::build_decoder_node_variant_pack(
       kv_cache,
       input_params,
       input_params.onerec_params()->rec_stage ==
-              OneRecModelInputParams::RecStage::SUFFIX_PREFILL
+              OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL
           ? suffix_prefill_param_
           : ((use_legacy_onerec_prefill_only_contract() && is_prefill &&
               !is_first_prefill)

@@ -62,7 +62,7 @@ struct OneRecModelInputParams {
   enum class RecStage {
     PREFILL,
     DECODE,
-    SUFFIX_PREFILL,
+    FIXED_PREFIX_PREFILL,
   };
 
   RecStage rec_stage = RecStage::PREFILL;
@@ -133,8 +133,8 @@ struct OneRecModelInputParams {
               << " rec_stage: "
               << (rec_stage == RecStage::PREFILL
                       ? "PREFILL"
-                      : (rec_stage == RecStage::SUFFIX_PREFILL
-                             ? "SUFFIX_PREFILL"
+                      : (rec_stage == RecStage::FIXED_PREFIX_PREFILL
+                             ? "FIXED_PREFIX_PREFILL"
                              : "DECODE"))
               << " is_hybrid_mode: " << is_hybrid_mode
               << " is_encoder_forward: " << is_encoder_forward

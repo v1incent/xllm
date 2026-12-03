@@ -4005,7 +4005,8 @@ std::optional<ForwardOutput> RecWorkerImpl::OneRecFixedPrefixWorkPipeline::step(
   CHECK_EQ(metadata_candidates, prefix_count);
   ModelInputParams suffix_params = context_params;
   auto& suffix_onerec = suffix_params.mutable_onerec_xattention_params();
-  suffix_onerec.rec_stage = OneRecModelInputParams::RecStage::SUFFIX_PREFILL;
+  suffix_onerec.rec_stage =
+      OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL;
   suffix_onerec.is_first_prefill = false;
   suffix_onerec.has_encoder_output = false;
   suffix_onerec.decoder_context_embedding = torch::Tensor();
