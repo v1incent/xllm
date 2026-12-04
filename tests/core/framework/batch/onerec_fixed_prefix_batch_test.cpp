@@ -149,6 +149,9 @@ TEST_F(OneRecFixedPrefixBatchTest, DropsPaddingAndFinishesBeamOneRequest) {
   ASSERT_EQ(second_rows.size(), 2);
   EXPECT_EQ(first_rows[0], (std::vector<int32_t>{1, 2, 3}));
   EXPECT_EQ(second_rows[1], (std::vector<int32_t>{4, 5, 7}));
+  EXPECT_FALSE(first.group->finished());
+  EXPECT_FALSE(second.group->finished());
+  batch.finish();
   EXPECT_TRUE(first.group->finished());
   EXPECT_TRUE(second.group->finished());
 }

@@ -27,9 +27,9 @@ constexpr const char* kOneRecDecoderContextEmbeddingName =
     "decoder_context_embedding";
 constexpr const char* kOneRecFixedPrefixSidsName = "fixed_prefix_sids";
 
-bool parse_fixed_prefix_sids(const XLLM_InferInputTensorDesc& tensor,
-                             std::vector<rec::FixedPrefixCandidate>* candidates,
-                             std::string* error_info) {
+bool convert_fixed_prefix_sids(const XLLM_InferInputTensorDesc& tensor,
+                               torch::Tensor* sids,
+                               std::string* error_info) {
   const auto reject = [error_info](const char* message) {
     if (error_info != nullptr) {
       *error_info = message;
@@ -54,19 +54,10 @@ bool parse_fixed_prefix_sids(const XLLM_InferInputTensorDesc& tensor,
     return reject(
         "fixed_prefix_sids has null data or a mismatched element count");
   }
-  candidates->reserve(static_cast<size_t>(count));
-  const char* data = static_cast<const char*>(tensor.data);
-  for (int64_t row = 0; row < count; ++row) {
-    int32_t pair[2];
-    std::memcpy(
-        pair, data + static_cast<size_t>(row) * sizeof(pair), sizeof(pair));
-    candidates->emplace_back(
-        rec::FixedPrefixCandidate{pair[0],
-                                  pair[1],
-                                  std::numeric_limits<float>::quiet_NaN(),
-                                  std::numeric_limits<float>::quiet_NaN(),
-                                  static_cast<uint32_t>(row)});
-  }
+  *sids = torch::from_blob(const_cast<void*>(tensor.data),
+                           {count, 2},
+                           torch::TensorOptions().dtype(torch::kInt32))
+              .clone();
   return true;
 }
 
@@ -393,15 +384,127 @@ void copy_rec_output_extended_strings(XLLM_RecOutput* rec_output,
   }
 }
 
+bool prepare_rec_request_params(InferenceType inference_type,
+                                const XLLM_RequestParams* request_params,
+                                MMData* mm_data,
+                                RequestParams* xllm_request_params,
+                                std::string* error_info) {
+  const auto reject = [error_info](const char* message) {
+    if (error_info != nullptr) {
+      *error_info = message;
+    }
+    return false;
+  };
+  if (xllm_request_params == nullptr) {
+    return reject("REC request params are null");
+  }
+  const XLLM_RequestParams& params = request_params == nullptr
+                                         ? XLLM_REC_REQUEST_PARAMS_DEFAULT
+                                         : *request_params;
+  xllm_request_params->fixed_prefix_candidates.reset();
+  const bool has_legacy_candidates = params.fixed_prefix_candidate_count > 0 ||
+                                     params.fixed_prefix_sid1 != nullptr ||
+                                     params.fixed_prefix_sid2 != nullptr;
+  const bool has_tensor_candidates =
+      mm_data != nullptr && mm_data->has(kOneRecFixedPrefixSidsName);
+  if (has_legacy_candidates && has_tensor_candidates) {
+    return reject(
+        "fixed_prefix_sids cannot be combined with legacy candidate arrays");
+  }
+  const bool has_candidates = has_legacy_candidates || has_tensor_candidates;
+  const bool fixed_prefix_enabled =
+      inference_type == InferenceType::REC_COMPLETIONS &&
+      RecConfig::get_instance().enable_onerec_fixed_prefix();
+  if (has_candidates != fixed_prefix_enabled) {
+    return reject(
+        fixed_prefix_enabled
+            ? "fixed-prefix service requires candidates"
+            : "fixed-prefix candidates require a fixed-prefix REC service");
+  }
+  if (!has_candidates) {
+    return true;
+  }
+
+  const size_t max_candidates =
+      static_cast<size_t>(std::numeric_limits<int32_t>::max() / 2);
+  std::vector<rec::FixedPrefixCandidate> candidates;
+  if (has_tensor_candidates) {
+    if (!mm_data->hold<MMDict>()) {
+      return reject("fixed_prefix_sids requires dict-type MMData");
+    }
+    auto& mm_dict = mm_data->items<MMDict>();
+    auto candidate_it = mm_dict.find(kOneRecFixedPrefixSidsName);
+    if (!std::holds_alternative<torch::Tensor>(candidate_it->second)) {
+      return reject("fixed_prefix_sids must be a single tensor");
+    }
+    const torch::Tensor& input_sids =
+        std::get<torch::Tensor>(candidate_it->second);
+    if (!input_sids.defined() || input_sids.scalar_type() != torch::kInt32 ||
+        !input_sids.device().is_cpu()) {
+      return reject("fixed_prefix_sids must be a CPU INT32 tensor");
+    }
+    if (input_sids.dim() != 2 || input_sids.size(1) != 2) {
+      return reject("fixed_prefix_sids must have shape [P,2]");
+    }
+    const int64_t count = input_sids.size(0);
+    if (count <= 0 || static_cast<size_t>(count) > max_candidates) {
+      return reject(
+          "fixed_prefix_sids requires a positive P within the suffix token "
+          "range");
+    }
+    torch::Tensor sids = input_sids.contiguous();
+    const char* data = static_cast<const char*>(sids.data_ptr());
+    candidates.reserve(static_cast<size_t>(count));
+    for (int64_t row = 0; row < count; ++row) {
+      int32_t pair[2];
+      std::memcpy(
+          pair, data + static_cast<size_t>(row) * sizeof(pair), sizeof(pair));
+      candidates.emplace_back(
+          rec::FixedPrefixCandidate{pair[0],
+                                    pair[1],
+                                    std::numeric_limits<float>::quiet_NaN(),
+                                    std::numeric_limits<float>::quiet_NaN(),
+                                    static_cast<uint32_t>(row)});
+    }
+    // Only embeddings continue to the model's floating-point input processor.
+    mm_dict.erase(candidate_it);
+  } else {
+    const uint32_t count = params.fixed_prefix_candidate_count;
+    if (count == 0 || params.fixed_prefix_sid1 == nullptr ||
+        params.fixed_prefix_sid2 == nullptr) {
+      return reject(
+          "fixed-prefix candidates require a positive count and both arrays");
+    }
+    if (count > max_candidates) {
+      return reject(
+          "fixed-prefix candidate count exceeds the suffix token range");
+    }
+    candidates.reserve(count);
+    for (uint32_t row = 0; row < count; ++row) {
+      candidates.emplace_back(
+          rec::FixedPrefixCandidate{params.fixed_prefix_sid1[row],
+                                    params.fixed_prefix_sid2[row],
+                                    std::numeric_limits<float>::quiet_NaN(),
+                                    std::numeric_limits<float>::quiet_NaN(),
+                                    row});
+    }
+  }
+  xllm_request_params->fixed_prefix_candidates = std::move(candidates);
+  xllm_request_params->n = 1;
+  xllm_request_params->best_of = 1;
+  xllm_request_params->beam_width = std::max<uint32_t>(1, params.beam_width);
+  xllm_request_params->num_return_sequences =
+      params.num_return_sequences > 0 ? params.num_return_sequences
+                                      : xllm_request_params->beam_width;
+  xllm_request_params->max_tokens = 1;
+  return true;
+}
+
 bool convert_c_infer_input_tensors_to_onerec_mm_data(
     const XLLM_InferInputTensorDesc* tensors,
     size_t tensor_count,
     xllm::MMData* mm_data,
-    std::string* error_info,
-    std::optional<std::vector<rec::FixedPrefixCandidate>>* tensor_candidates) {
-  if (tensor_candidates != nullptr) {
-    tensor_candidates->reset();
-  }
+    std::string* error_info) {
   if (mm_data == nullptr) {
     if (error_info != nullptr) {
       *error_info = "mm_data is null";
@@ -420,7 +523,6 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
   xllm::MMDict mm_dict;
   mm_dict.reserve(tensor_count);
   bool has_sparse_embedding = false;
-  std::optional<std::vector<rec::FixedPrefixCandidate>> parsed_candidates;
 
   for (size_t index = 0; index < tensor_count; ++index) {
     const XLLM_InferInputTensorDesc& tensor_desc = tensors[index];
@@ -432,18 +534,17 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
     }
     // SID control data must not enter the floating-point embedding converter.
     if (strcmp(tensor_desc.name, kOneRecFixedPrefixSidsName) == 0) {
-      if (tensor_candidates == nullptr || parsed_candidates.has_value()) {
+      if (mm_dict.find(tensor_desc.name) != mm_dict.end()) {
         if (error_info != nullptr) {
-          *error_info =
-              "fixed_prefix_sids is duplicated or has no candidate output";
+          *error_info = "fixed_prefix_sids is duplicated";
         }
         return false;
       }
-      std::vector<rec::FixedPrefixCandidate> candidates;
-      if (!parse_fixed_prefix_sids(tensor_desc, &candidates, error_info)) {
+      torch::Tensor sids;
+      if (!convert_fixed_prefix_sids(tensor_desc, &sids, error_info)) {
         return false;
       }
-      parsed_candidates = std::move(candidates);
+      mm_dict[tensor_desc.name] = std::move(sids);
       continue;
     }
     if (tensor_desc.shape == nullptr || tensor_desc.shape_len != 2) {
@@ -538,9 +639,6 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
   }
 
   *mm_data = xllm::MMData(xllm::MMType::EMBEDDING, mm_dict);
-  if (tensor_candidates != nullptr) {
-    *tensor_candidates = std::move(parsed_candidates);
-  }
   return true;
 }
 

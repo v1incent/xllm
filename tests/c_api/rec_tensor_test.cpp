@@ -18,6 +18,7 @@ limitations under the License.
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <type_traits>
 
 #include "c_api/internal/helper.h"
 #include "core/framework/config/rec_config.h"
@@ -29,6 +30,17 @@ namespace xllm::helper {
 namespace {
 using ResponsePtr =
     std::unique_ptr<XLLM_Response, decltype(&xllm_free_response)>;
+
+static_assert(
+    std::is_same_v<
+        decltype(&transfer_request_params),
+        void (*)(InferenceType, const XLLM_RequestParams*, RequestParams*)>);
+static_assert(
+    std::is_same_v<decltype(&convert_c_infer_input_tensors_to_onerec_mm_data),
+                   bool (*)(const XLLM_InferInputTensorDesc*,
+                            size_t,
+                            MMData*,
+                            std::string*)>);
 
 class LogitsProbeModel final {
  public:
@@ -156,24 +168,24 @@ TEST(RecTensorTest, CopiesFixedPrefixTensorWithoutFloatingConversion) {
        embeddings.data(),
        embeddings.size()}};
   MMData converted;
-  std::optional<std::vector<rec::FixedPrefixCandidate>> candidates;
   std::string error;
   ASSERT_TRUE(convert_c_infer_input_tensors_to_onerec_mm_data(
-      inputs, 2, &converted, &error, &candidates))
+      inputs, 2, &converted, &error))
       << error;
   sids[0] = 99;
   sids[3] = 99;
-  ASSERT_TRUE(candidates.has_value());
-  ASSERT_EQ(candidates->size(), 2);
-  EXPECT_EQ((*candidates)[0].sid1, 1);
-  EXPECT_EQ((*candidates)[0].sid2, 2);
-  EXPECT_EQ((*candidates)[1].sid1, 8193);
-  EXPECT_EQ((*candidates)[1].sid2, 131073);
-  EXPECT_EQ((*candidates)[1].original_index, 1);
-  EXPECT_TRUE(std::isnan((*candidates)[0].logp1));
-  EXPECT_TRUE(std::isnan((*candidates)[0].logp2));
-  EXPECT_EQ(converted.items<MMDict>().size(), 1);
-  EXPECT_EQ(converted.items<MMDict>().count("fixed_prefix_sids"), 0);
+  ASSERT_EQ(converted.items<MMDict>().size(), 2);
+  const auto& sid_tensor = std::get<torch::Tensor>(
+      converted.items<MMDict>().at("fixed_prefix_sids"));
+  EXPECT_EQ(sid_tensor.scalar_type(), torch::kInt32);
+  ASSERT_EQ(sid_tensor.dim(), 2);
+  EXPECT_EQ(sid_tensor.size(0), 2);
+  EXPECT_EQ(sid_tensor.size(1), 2);
+  const auto pairs = sid_tensor.accessor<int32_t, 2>();
+  EXPECT_EQ(pairs[0][0], 1);
+  EXPECT_EQ(pairs[0][1], 2);
+  EXPECT_EQ(pairs[1][0], 8193);
+  EXPECT_EQ(pairs[1][1], 131073);
   const auto& tensor =
       std::get<torch::Tensor>(converted.items<MMDict>().at("sparse_embedding"));
   EXPECT_EQ(tensor.scalar_type(), torch::kBFloat16);
@@ -239,11 +251,10 @@ TEST(RecTensorTest, FixedPrefixTensorRejectsMalformedDescriptors) {
          1},
         malformed};
     MMData converted;
-    std::optional<std::vector<rec::FixedPrefixCandidate>> candidates;
     std::string error;
     EXPECT_FALSE(convert_c_infer_input_tensors_to_onerec_mm_data(
-        inputs, 2, &converted, &error, &candidates));
-    EXPECT_FALSE(candidates.has_value());
+        inputs, 2, &converted, &error));
+    EXPECT_TRUE(converted.empty());
     EXPECT_FALSE(error.empty());
   }
 }
@@ -270,30 +281,36 @@ TEST(RecTensorTest, FixedPrefixTensorRejectsDuplicateAndMissingInputs) {
       sid,
       sid};
   MMData converted;
-  std::optional<std::vector<rec::FixedPrefixCandidate>> candidates;
   std::string error;
   EXPECT_FALSE(convert_c_infer_input_tensors_to_onerec_mm_data(
-      inputs, 3, &converted, &error, &candidates));
-  EXPECT_FALSE(candidates.has_value());
+      inputs, 3, &converted, &error));
+  EXPECT_TRUE(converted.empty());
   EXPECT_FALSE(convert_c_infer_input_tensors_to_onerec_mm_data(
-      &sid, 1, &converted, &error, &candidates));
-  EXPECT_FALSE(candidates.has_value());
-  EXPECT_FALSE(convert_c_infer_input_tensors_to_onerec_mm_data(
-      inputs, 2, &converted, &error));
+      &sid, 1, &converted, &error));
+  EXPECT_TRUE(converted.empty());
   ASSERT_TRUE(convert_c_infer_input_tensors_to_onerec_mm_data(
-      inputs, 2, &converted, &error, &candidates))
+      inputs, 2, &converted, &error))
       << error;
-  ASSERT_TRUE(candidates.has_value());
+  EXPECT_TRUE(converted.has("fixed_prefix_sids"));
   ASSERT_TRUE(convert_c_infer_input_tensors_to_onerec_mm_data(
-      inputs, 1, &converted, &error, &candidates))
+      inputs, 1, &converted, &error))
       << error;
-  EXPECT_FALSE(candidates.has_value());
+  EXPECT_FALSE(converted.has("fixed_prefix_sids"));
 }
 
 class RecOutputTensorTest : public ::testing::Test {
  protected:
   void SetUp() override { saved_ = RecConfig::get_instance(); }
   void TearDown() override { RecConfig::get_instance() = saved_; }
+  bool prepare(const XLLM_RequestParams* params,
+               RequestParams* converted,
+               std::string* error,
+               MMData* mm_data = nullptr,
+               InferenceType inference_type = InferenceType::REC_COMPLETIONS) {
+    transfer_request_params(inference_type, params, converted);
+    return prepare_rec_request_params(
+        inference_type, params, mm_data, converted, error);
+  }
   RecConfig saved_;
 };
 
@@ -308,9 +325,7 @@ TEST_F(RecOutputTensorTest, FixedPrefixCopiesCandidateArrays) {
   params.beam_width = 1;
   RequestParams converted;
   std::string error;
-  ASSERT_TRUE(transfer_request_params(
-      InferenceType::REC_COMPLETIONS, &params, &converted, &error))
-      << error;
+  ASSERT_TRUE(prepare(&params, &converted, &error)) << error;
   sid1[0] = 99;
   sid2[1] = 99;
   ASSERT_TRUE(converted.fixed_prefix_candidates.has_value());
@@ -345,30 +360,26 @@ TEST_F(RecOutputTensorTest, FixedTensorCandidatesMatchLegacyParameters) {
        sids,
        4}};
   MMData input;
-  std::optional<std::vector<rec::FixedPrefixCandidate>> candidates;
   std::string error;
   ASSERT_TRUE(convert_c_infer_input_tensors_to_onerec_mm_data(
-      inputs, 2, &input, &error, &candidates))
+      inputs, 2, &input, &error))
       << error;
-  ASSERT_TRUE(candidates.has_value());
+  MMData prepared_input = input;
   XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
   params.beam_width = 1;
   RequestParams tensor_params;
-  ASSERT_TRUE(transfer_request_params(InferenceType::REC_COMPLETIONS,
-                                      &params,
-                                      &tensor_params,
-                                      &error,
-                                      &*candidates))
+  ASSERT_TRUE(prepare(&params, &tensor_params, &error, &prepared_input))
       << error;
+  EXPECT_FALSE(prepared_input.has("fixed_prefix_sids"));
+  EXPECT_EQ(prepared_input.items<MMDict>().size(), 1);
+  EXPECT_TRUE(input.has("fixed_prefix_sids"));
   int32_t sid1[] = {1, 3};
   int32_t sid2[] = {2, 4};
   params.fixed_prefix_candidate_count = 2;
   params.fixed_prefix_sid1 = sid1;
   params.fixed_prefix_sid2 = sid2;
   RequestParams legacy_params;
-  ASSERT_TRUE(transfer_request_params(
-      InferenceType::REC_COMPLETIONS, &params, &legacy_params, &error))
-      << error;
+  ASSERT_TRUE(prepare(&params, &legacy_params, &error)) << error;
   ASSERT_TRUE(tensor_params.fixed_prefix_candidates.has_value());
   const auto& tensor_rows = *tensor_params.fixed_prefix_candidates;
   const auto& legacy_rows = *legacy_params.fixed_prefix_candidates;
@@ -378,8 +389,11 @@ TEST_F(RecOutputTensorTest, FixedTensorCandidatesMatchLegacyParameters) {
     EXPECT_EQ(tensor_rows[index].sid2, legacy_rows[index].sid2);
     EXPECT_EQ(tensor_rows[index].original_index,
               legacy_rows[index].original_index);
+    EXPECT_TRUE(std::isnan(tensor_rows[index].logp1));
+    EXPECT_TRUE(std::isnan(tensor_rows[index].logp2));
   }
-  (*candidates)[0].sid1 = 99;
+  std::get<torch::Tensor>(input.items<MMDict>().at("fixed_prefix_sids"))
+      .fill_(99);
   EXPECT_EQ(tensor_rows[0].sid1, 1);
   EXPECT_EQ(tensor_params.max_tokens, legacy_params.max_tokens);
   EXPECT_EQ(tensor_params.n, legacy_params.n);
@@ -391,17 +405,15 @@ TEST_F(RecOutputTensorTest, FixedTensorCandidatesMatchLegacyParameters) {
 
 TEST_F(RecOutputTensorTest, FixedTensorCandidatesRejectConflictingSources) {
   RecConfig::get_instance().enable_onerec_fixed_prefix(true);
-  const std::vector<rec::FixedPrefixCandidate> candidates = {{1, 2}};
+  MMData input(MMType::EMBEDDING,
+               MMDict{{"fixed_prefix_sids",
+                       torch::tensor({1, 2}, torch::kInt32).reshape({1, 2})}});
   const int32_t sid = 1;
   XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
   RequestParams converted;
   std::string error;
   const auto transfer = [&] {
-    return transfer_request_params(InferenceType::REC_COMPLETIONS,
-                                   &params,
-                                   &converted,
-                                   &error,
-                                   &candidates);
+    return prepare(&params, &converted, &error, &input);
   };
   params.fixed_prefix_candidate_count = 1;
   EXPECT_FALSE(transfer());
@@ -412,37 +424,35 @@ TEST_F(RecOutputTensorTest, FixedTensorCandidatesRejectConflictingSources) {
   params.fixed_prefix_sid2 = &sid;
   EXPECT_FALSE(transfer());
   EXPECT_FALSE(converted.fixed_prefix_candidates.has_value());
+  EXPECT_TRUE(input.has("fixed_prefix_sids"));
 }
 
 TEST_F(RecOutputTensorTest, FixedTensorCandidatesRequireMatchingServiceMode) {
-  const std::vector<rec::FixedPrefixCandidate> candidates = {{1, 2}};
-  const std::vector<rec::FixedPrefixCandidate> empty;
+  MMData input(MMType::EMBEDDING,
+               MMDict{{"fixed_prefix_sids",
+                       torch::tensor({1, 2}, torch::kInt32).reshape({1, 2})}});
+  MMData empty(
+      MMType::EMBEDDING,
+      MMDict{{"fixed_prefix_sids", torch::empty({0, 2}, torch::kInt32)}});
   XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
   RequestParams converted;
   std::string error;
   RecConfig::get_instance().enable_onerec_fixed_prefix(false);
-  EXPECT_TRUE(transfer_request_params(
-      InferenceType::REC_COMPLETIONS, &params, &converted, &error));
-  EXPECT_FALSE(transfer_request_params(InferenceType::REC_COMPLETIONS,
-                                       &params,
-                                       &converted,
-                                       &error,
-                                       &candidates));
+  EXPECT_TRUE(prepare(&params, &converted, &error));
+  EXPECT_FALSE(prepare(&params, &converted, &error, &input));
   RecConfig::get_instance().enable_onerec_fixed_prefix(true);
-  EXPECT_FALSE(transfer_request_params(
-      InferenceType::REC_COMPLETIONS, &params, &converted, &error));
-  EXPECT_FALSE(transfer_request_params(
-      InferenceType::REC_COMPLETIONS, &params, &converted, &error, &empty));
-  EXPECT_FALSE(transfer_request_params(InferenceType::LLM_COMPLETIONS,
-                                       &params,
-                                       &converted,
-                                       &error,
-                                       &candidates));
-  EXPECT_FALSE(transfer_request_params(InferenceType::REC_CHAT_COMPLETIONS,
-                                       &params,
-                                       &converted,
-                                       &error,
-                                       &candidates));
+  EXPECT_FALSE(prepare(&params, &converted, &error));
+  EXPECT_FALSE(prepare(&params, &converted, &error, &empty));
+  EXPECT_FALSE(prepare(&params,
+                       &converted,
+                       &error,
+                       &input,
+                       InferenceType::REC_CHAT_COMPLETIONS));
+  EXPECT_FALSE(prepare(&params,
+                       &converted,
+                       &error,
+                       &input,
+                       InferenceType::REC_TOKENID_COMPLETIONS));
   EXPECT_FALSE(converted.fixed_prefix_candidates.has_value());
 }
 
@@ -451,10 +461,7 @@ TEST_F(RecOutputTensorTest, FixedPrefixRejectsMissingAndUnsupportedCandidates) {
   XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
   RequestParams converted;
   std::string error;
-  const auto transfer = [&] {
-    return transfer_request_params(
-        InferenceType::REC_COMPLETIONS, &params, &converted, &error);
-  };
+  const auto transfer = [&] { return prepare(&params, &converted, &error); };
   EXPECT_FALSE(transfer());
   int32_t sid = 1;
   params.fixed_prefix_candidate_count = 1;
@@ -466,12 +473,116 @@ TEST_F(RecOutputTensorTest, FixedPrefixRejectsMissingAndUnsupportedCandidates) {
   params.fixed_prefix_candidate_count = std::numeric_limits<uint32_t>::max();
   EXPECT_FALSE(transfer());
   params.fixed_prefix_candidate_count = 1;
-  EXPECT_FALSE(transfer_request_params(
-      InferenceType::LLM_COMPLETIONS, &params, &converted, &error));
+  EXPECT_FALSE(prepare(&params,
+                       &converted,
+                       &error,
+                       nullptr,
+                       InferenceType::REC_CHAT_COMPLETIONS));
   RecConfig::get_instance().enable_onerec_fixed_prefix(false);
   EXPECT_FALSE(transfer());
   EXPECT_FALSE(converted.fixed_prefix_candidates.has_value());
   EXPECT_FALSE(error.empty());
+}
+
+TEST_F(RecOutputTensorTest, GenericTransferDoesNotInterpretSidControlData) {
+  RecConfig::get_instance().enable_onerec_fixed_prefix(true);
+  XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
+  params.n = 3;
+  params.best_of = 4;
+  params.max_tokens = 7;
+  params.fixed_prefix_candidate_count = 1;
+  params.fixed_prefix_sid1 = nullptr;
+  params.fixed_prefix_sid2 = nullptr;
+  for (const InferenceType inference_type :
+       {InferenceType::LLM_COMPLETIONS, InferenceType::REC_COMPLETIONS}) {
+    RequestParams converted;
+    transfer_request_params(inference_type, &params, &converted);
+    EXPECT_EQ(converted.n, 3);
+    EXPECT_EQ(converted.best_of, 4);
+    EXPECT_EQ(converted.max_tokens, 7);
+    EXPECT_FALSE(converted.fixed_prefix_candidates.has_value());
+  }
+}
+
+TEST_F(RecOutputTensorTest, NormalPreparationPreservesOptionsAndEmbeddings) {
+  RecConfig::get_instance().enable_onerec_fixed_prefix(false);
+  XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
+  params.n = 3;
+  params.best_of = 4;
+  params.max_tokens = 3;
+  MMData input(MMType::EMBEDDING,
+               MMDict{{"sparse_embedding", torch::ones({2, 4})}});
+  const auto& original =
+      std::get<torch::Tensor>(input.items<MMDict>().at("sparse_embedding"));
+  RequestParams converted;
+  std::string error;
+  ASSERT_TRUE(prepare(&params, &converted, &error, &input)) << error;
+  EXPECT_EQ(converted.n, 3);
+  EXPECT_EQ(converted.best_of, 4);
+  EXPECT_EQ(converted.max_tokens, 3);
+  EXPECT_FALSE(converted.fixed_prefix_candidates.has_value());
+  EXPECT_EQ(input.items<MMDict>().size(), 1);
+  EXPECT_EQ(
+      original.data_ptr(),
+      std::get<torch::Tensor>(input.items<MMDict>().at("sparse_embedding"))
+          .data_ptr());
+}
+
+TEST_F(RecOutputTensorTest, PreparationRejectsMalformedMmDataSids) {
+  RecConfig::get_instance().enable_onerec_fixed_prefix(true);
+  const std::vector<torch::Tensor> invalid = {
+      {},
+      torch::ones({1, 2}),
+      torch::ones({1, 2}, torch::kInt64),
+      torch::ones({2}, torch::kInt32),
+      torch::ones({1, 3}, torch::kInt32),
+      torch::ones({1, 2, 1}, torch::kInt32),
+      torch::empty({0, 2}, torch::kInt32)};
+  for (const auto& sids : invalid) {
+    MMData input(MMType::EMBEDDING, MMDict{{"fixed_prefix_sids", sids}});
+    RequestParams converted;
+    std::string error;
+    EXPECT_FALSE(prepare(nullptr, &converted, &error, &input));
+    EXPECT_FALSE(converted.fixed_prefix_candidates.has_value());
+    EXPECT_TRUE(input.has("fixed_prefix_sids"));
+    EXPECT_FALSE(error.empty());
+  }
+  MMData input(MMType::EMBEDDING,
+               MMDict{{"fixed_prefix_sids", std::vector<torch::Tensor>{}}});
+  RequestParams converted;
+  std::string error;
+  EXPECT_FALSE(prepare(nullptr, &converted, &error, &input));
+  EXPECT_FALSE(prepare_rec_request_params(
+      InferenceType::REC_COMPLETIONS, nullptr, &input, nullptr, &error));
+}
+
+TEST_F(RecOutputTensorTest, PreparationHandlesNoncontiguousSidsAndDefaults) {
+  RecConfig::get_instance().enable_onerec_fixed_prefix(true);
+  const auto sids =
+      torch::tensor({1, 3, 5, 2, 4, 6}, torch::kInt32).reshape({2, 3}).t();
+  ASSERT_FALSE(sids.is_contiguous());
+  MMData input(MMType::EMBEDDING, MMDict{{"fixed_prefix_sids", sids}});
+  XLLM_RequestParams params = XLLM_REC_REQUEST_PARAMS_DEFAULT;
+  params.beam_width = 0;
+  params.num_return_sequences = 0;
+  RequestParams converted;
+  std::string error;
+  ASSERT_TRUE(prepare(&params, &converted, &error, &input)) << error;
+  ASSERT_TRUE(converted.fixed_prefix_candidates.has_value());
+  const auto& candidates = *converted.fixed_prefix_candidates;
+  ASSERT_EQ(candidates.size(), 3);
+  EXPECT_EQ(candidates[2].sid1, 5);
+  EXPECT_EQ(candidates[2].sid2, 6);
+  EXPECT_EQ(candidates[2].original_index, 2);
+  EXPECT_EQ(converted.beam_width, 1);
+  EXPECT_EQ(converted.num_return_sequences, 1);
+  EXPECT_EQ(converted.n, 1);
+  EXPECT_EQ(converted.best_of, 1);
+  EXPECT_EQ(converted.max_tokens, 1);
+
+  MMData default_input(MMType::EMBEDDING, MMDict{{"fixed_prefix_sids", sids}});
+  ASSERT_TRUE(prepare(nullptr, &converted, &error, &default_input)) << error;
+  EXPECT_EQ(converted.beam_width, XLLM_REC_REQUEST_PARAMS_DEFAULT.beam_width);
 }
 
 TEST_F(RecOutputTensorTest, EmptyFixedPrefixOutputKeepsTensorContract) {
