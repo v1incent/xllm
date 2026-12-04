@@ -263,25 +263,12 @@ void append_rec_logprobs_to_vector(std::vector<float>* out,
 bool populate_raw_output_tensors(InferenceType inference_type,
                                  const RequestOutput& output,
                                  XLLM_Response* response) {
-  if (response == nullptr || inference_type != InferenceType::REC_COMPLETIONS) {
+  if (response == nullptr || inference_type != InferenceType::REC_COMPLETIONS ||
+      output.outputs.empty()) {
     return false;
   }
   const auto& config = RecConfig::get_instance();
   const bool convert_items = config.enable_convert_tokens_to_item();
-  if (output.outputs.empty()) {
-    response->output_tensors.entries = new XLLM_InferOutputTensor[1]();
-    response->output_tensors.entries_size = 1;
-    response->output_tensors.entries[0] =
-        convert_items ? make_numeric_output_tensor("rec_result",
-                                                   proto::DataType::INT64,
-                                                   {0},
-                                                   std::vector<int64_t>{})
-                      : make_numeric_output_tensor("rec_result",
-                                                   proto::DataType::INT32,
-                                                   {0, 0},
-                                                   std::vector<int32_t>{});
-    return true;
-  }
   const size_t rows = output.outputs.size();
   // Attach zero-initialized slots before populating them. The response owns
   // every completed tensor even if a subsequent allocation fails.

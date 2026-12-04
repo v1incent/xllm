@@ -585,24 +585,16 @@ TEST_F(RecOutputTensorTest, PreparationHandlesNoncontiguousSidsAndDefaults) {
   EXPECT_EQ(converted.beam_width, XLLM_REC_REQUEST_PARAMS_DEFAULT.beam_width);
 }
 
-TEST_F(RecOutputTensorTest, EmptyFixedPrefixOutputKeepsTensorContract) {
+TEST_F(RecOutputTensorTest, EmptyOutputHasNoTensors) {
   for (const bool convert_items : {false, true}) {
+    SCOPED_TRACE(convert_items);
     RecConfig::get_instance().enable_convert_tokens_to_item(convert_items);
     RequestOutput output;
     ResponsePtr response(new XLLM_Response{}, xllm_free_response);
-    ASSERT_TRUE(populate_raw_output_tensors(
+    EXPECT_FALSE(populate_raw_output_tensors(
         InferenceType::REC_COMPLETIONS, output, response.get()));
-    ASSERT_EQ(response->output_tensors.entries_size, 1);
-    const auto& tensor = response->output_tensors.entries[0];
-    EXPECT_EQ(tensor.data_type,
-              static_cast<int32_t>(convert_items ? proto::DataType::INT64
-                                                 : proto::DataType::INT32));
-    EXPECT_EQ(tensor.shape_len, convert_items ? 1 : 2);
-    EXPECT_EQ(tensor.shape[0], 0);
-    EXPECT_EQ(tensor.num_elements, 0);
-    if (!convert_items) {
-      EXPECT_EQ(tensor.shape[1], 0);
-    }
+    EXPECT_EQ(response->output_tensors.entries_size, 0);
+    EXPECT_EQ(response->output_tensors.entries, nullptr);
   }
 }
 

@@ -46,8 +46,8 @@ must also verify the released library version, not just the ABI macro.
 
 Duplicate prefixes are removed in input order. Prefixes without a legal
 SID3 are filtered. If none remain, the request succeeds with no choices and
-zero-sized output tensors. In item-conversion mode the empty `rec_result`
-tensor has INT64 dtype and shape `[0]`.
+no output tensors (`output_tensors.entries_size == 0` and
+`output_tensors.entries == nullptr`) in both token and item-conversion modes.
 
 `num_return_sequences` controls the requested result width independently of
 the candidate count. The response can contain fewer rows if there are fewer
