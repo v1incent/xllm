@@ -80,4 +80,13 @@ cc_library(
     spdlog::spdlog
 )
 
+cc_library(
+  NAME
+    rec_fixed_prefix_utils
+  HDRS
+    rec_fixed_prefix_utils.h
+  SRCS
+    rec_fixed_prefix_utils.cpp
+)
+
 add_dependencies(util brpc-static)

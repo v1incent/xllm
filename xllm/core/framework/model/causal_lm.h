@@ -111,6 +111,13 @@ class CausalLM : public torch::nn::Module {
     return logits(hidden_states, selected_idxes);
   }
 
+  virtual torch::Tensor logits(const torch::Tensor& hidden_states,
+                               const torch::Tensor& selected_idxes,
+                               int32_t step,
+                               bool /*force_full_vocab*/) {
+    return logits(hidden_states, selected_idxes, step);
+  }
+
   virtual torch::Tensor pooler(const torch::Tensor& hidden_states,
                                const torch::Tensor& seleted_idxes) {
     if (seleted_idxes.defined()) {

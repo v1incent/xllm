@@ -115,7 +115,8 @@ bool RecEngine::init_model() {
       << "Unsupported rec model_type: " << args_.model_type();
   auto pipeline_type = get_rec_pipeline_type(rec_model_kind_);
 #if defined(USE_NPU)
-  if (pipeline_type == RecPipelineType::kOneRecXAttentionPipeline &&
+  if ((pipeline_type == RecPipelineType::kOneRecXAttentionPipeline ||
+       pipeline_type == RecPipelineType::kOneRecFixedPrefixPipeline) &&
       (args_.decoder_head_dim() != 128 || options_.block_size() != 128)) {
     LOG(ERROR) << "OneRec CrossAttention requires decoder_head_dim=128 and "
                   "block_size=128; got "
@@ -1296,6 +1297,7 @@ std::unique_ptr<RecEngine::RecEnginePipeline> RecEngine::create_pipeline(
     case RecPipelineType::kOneRecDefault:
       return std::make_unique<OneRecPrefillOnlyEnginePipeline>(engine);
     case RecPipelineType::kOneRecXAttentionPipeline:
+    case RecPipelineType::kOneRecFixedPrefixPipeline:
       return std::make_unique<OneRecXAttentionEnginePipeline>(engine);
     default:
       LOG(FATAL) << "Unknown RecEngine pipeline type: "

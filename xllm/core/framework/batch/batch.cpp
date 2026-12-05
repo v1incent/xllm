@@ -616,11 +616,19 @@ void Batch::process_beam_sequence_group(const ForwardOutput& output) {
     return;
   }
 
+  const bool fixed_prefix_enabled =
+      ::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix();
   const int32_t beam_width = sequences[0]->sampling_param()->beam_width;
   const int32_t result_width =
       output.beam_sequence_group.defined()
           ? static_cast<int32_t>(output.beam_sequence_group.size(1))
           : beam_width;
+  if (fixed_prefix_enabled) {
+    CHECK_EQ(output.beam_sequence_group_result_counts.size(),
+             sequence_groups_.size());
+    CHECK_EQ(output.beam_sequence_group.size(0),
+             static_cast<int64_t>(sequence_groups_.size()));
+  }
   int32_t total_rounds =
       static_cast<int32_t>(output.beam_sequence_group.size(2));
   size_t num_groups = sequence_groups_.size();
@@ -657,7 +665,12 @@ void Batch::process_beam_sequence_group(const ForwardOutput& output) {
     group_logprobs.clear();
     last_logprobs.clear();
 
-    for (int b = 0; b < result_width; ++b) {
+    const int32_t group_result_width =
+        fixed_prefix_enabled ? output.beam_sequence_group_result_counts[g]
+                             : result_width;
+    CHECK_GE(group_result_width, 0);
+    CHECK_LE(group_result_width, result_width);
+    for (int b = 0; b < group_result_width; ++b) {
       std::vector<int32_t> row_tokens;
       row_tokens.reserve(static_cast<size_t>(total_rounds));
       for (int c = 0; c < total_rounds; ++c) {
@@ -682,7 +695,7 @@ void Batch::process_beam_sequence_group(const ForwardOutput& output) {
     Sequence* seq = sequence_groups_.empty()
                         ? sequences[g]
                         : sequence_groups_[g]->sequences()[0].get();
-    seq->set_beam_result(result_width,
+    seq->set_beam_result(group_result_width,
                          total_rounds,
                          group_flat2d,
                          last_logprobs,
@@ -806,7 +819,7 @@ void Batch::append_token_for_sequence(Sequence* seq,
       }
     }
   } else if (!seq->cancelled()) {
-    // truely update the real token if replace_fake_token
+    // truly update the real token if replace_fake_token
     seq->update_last_step_token(token, token_idx);
     if (seq->error_status().has_value()) {
       return;

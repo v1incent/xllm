@@ -21,6 +21,7 @@ limitations under the License.
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -144,6 +145,12 @@ bool convert_c_infer_input_tensors_to_onerec_mm_data(
     size_t tensor_count,
     MMData* mm_data,
     std::string* error_info);
+
+bool prepare_rec_request_params(InferenceType inference_type,
+                                const XLLM_RequestParams* request_params,
+                                MMData* mm_data,
+                                RequestParams* xllm_request_params,
+                                std::string* error_info);
 
 bool populate_raw_output_tensors(InferenceType inference_type,
                                  const RequestOutput& output,

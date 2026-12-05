@@ -306,6 +306,8 @@ DECLARE_bool(enable_rec_fast_sampler);
 
 DECLARE_bool(enable_rec_prefill_only);
 
+DECLARE_bool(enable_onerec_fixed_prefix);
+
 DECLARE_bool(output_rec_logprobs);
 
 DECLARE_bool(enable_xattention_one_stage);

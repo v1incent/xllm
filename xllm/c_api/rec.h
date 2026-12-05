@@ -290,6 +290,8 @@ XLLM_CAPI_EXPORT XLLM_Response* xllm_rec_multimodal_completions(
  * @param handler Valid, initialized REC inference instance handle.
  * @param model_id Null-terminated string of the loaded REC model ID.
  * @param tensors Array of XLLM_InferInputTensorDesc.
+ * Fixed-prefix callers include one INT32 fixed_prefix_sids tensor shaped [P,2].
+ * Its rows determine candidate count; legacy candidate params must be empty.
  * @param tensor_count Number of tensors in @p tensors.
  * @param timeout_ms Timeout in milliseconds (0 = no timeout).
  * @param request_params Generation parameters (NULL = use REC defaults).
