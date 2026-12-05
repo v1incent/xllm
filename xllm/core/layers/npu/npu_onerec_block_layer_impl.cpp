@@ -673,7 +673,7 @@ NpuOneRecBlockLayerImpl::NpuOneRecBlockLayerImpl(const ModelContext& context,
   prefill_param_atb_.matmulBackend = atb_speed::common::OpBackend::ATB;
   param_from_args(
       fixed_prefix_prefill_param_, args, parallel_args, /*is_prefill=*/true);
-  fixed_prefix_prefill_param_.isSuffixPrefill = true;
+  fixed_prefix_prefill_param_.isFixedPrefixPrefill = true;
   param_from_args(decode_param_, args, parallel_args, /*is_prefill=*/false);
   if (use_legacy_onerec_prefill_only_contract() && is_decoder_) {
     param_from_args(decoder_prefill_only_decode_param_,
@@ -1708,11 +1708,11 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
   auto k_cache = kv_cache.get_k_cache();
   auto v_cache = kv_cache.get_v_cache();
   const auto* onerec_xattn_params = input_params.onerec_xattention_params();
-  if (param.isSuffixPrefill) {
+  if (param.isFixedPrefixPrefill) {
     k_cache = torch::Tensor();
     v_cache = torch::Tensor();
   }
-  if (!param.isSuffixPrefill && param.use_xattn &&
+  if (!param.isFixedPrefixPrefill && param.use_xattn &&
       onerec_xattn_params != nullptr &&
       static_cast<size_t>(param.layerId) <
           onerec_xattn_params->unshared_k_caches.size() &&
@@ -1766,7 +1766,7 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
   // Align with xllm_rec T5 prefill-only path: self-attn block tables are not
   // consumed during decoder prefill-only execution, so do not forward the
   // runtime empty [bs, 0] tensor to ATB.
-  if (!param.isSuffixPrefill && !param.enableOneRecPrefillOnly &&
+  if (!param.isFixedPrefixPrefill && !param.enableOneRecPrefillOnly &&
       input_params.attention.device.block_tables.defined()) {
     node.variantPack.inTensors.at(idx) = atb_speed::Utils::AtTensor2Tensor(
         input_params.attention.device.block_tables);
@@ -1776,7 +1776,7 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
   }
   idx++;
 
-  if (!param.isSuffixPrefill && !param.enableOneRecPrefillOnly &&
+  if (!param.isFixedPrefixPrefill && !param.enableOneRecPrefillOnly &&
       input_params.attention.device.new_cache_slots.defined()) {
     node.variantPack.inTensors.at(idx) = atb_speed::Utils::AtTensor2Tensor(
         input_params.attention.device.new_cache_slots);
@@ -1884,7 +1884,7 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
     CHECK_LT(static_cast<size_t>(param.layerId),
              onerec_xattn_params->shared_v_caches.size())
         << "Missing OneRec shared_v_caches for layer " << param.layerId;
-    if (!param.isSuffixPrefill) {
+    if (!param.isFixedPrefixPrefill) {
       CHECK(onerec_xattn_params->beam_width_tensor.defined())
           << "OneRec xattention requires beam_width_tensor";
       CHECK(onerec_xattn_params->current_round_tensor.defined())
@@ -1896,7 +1896,7 @@ int32_t NpuOneRecBlockLayerImpl::setup_common_decoder_tensors(
     node.variantPack.inTensors.at(idx++) = atb_speed::Utils::AtTensor2Tensor(
         onerec_xattn_params
             ->shared_v_caches[static_cast<size_t>(param.layerId)]);
-    if (param.isSuffixPrefill) {
+    if (param.isFixedPrefixPrefill) {
       const auto& counts =
           onerec_xattn_params->fixed_prefix_candidate_counts_tensor;
       const auto& lengths =
