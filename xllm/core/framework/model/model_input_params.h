@@ -42,6 +42,7 @@ limitations under the License.
 
 #include "core/framework/model/mtp_topk_state.h"
 #include "core/framework/multimodal/mm_batch_data.h"
+#include "core/util/rec_fixed_prefix_utils.h"
 #include "framework/batch/batch_forward_type.h"
 #include "framework/parallel_state/npu_cp_plan.h"
 #include "framework/parallel_state/npu_dp_ep_padding.h"
@@ -61,6 +62,7 @@ struct OneRecModelInputParams {
   enum class RecStage {
     PREFILL,
     DECODE,
+    FIXED_PREFIX_PREFILL,
   };
 
   RecStage rec_stage = RecStage::PREFILL;
@@ -86,6 +88,14 @@ struct OneRecModelInputParams {
 
   torch::Tensor encoder_token_ids;
   torch::Tensor encoder_positions;
+
+  // Fixed-prefix candidate metadata is populated by the service-mode builder.
+  std::vector<std::vector<rec::FixedPrefixCandidate>> fixed_prefix_candidates;
+  // Candidate layout for each fixed-prefix request in the flattened decoder
+  // batch.
+  std::vector<int32_t> fixed_prefix_candidate_offsets;
+  std::vector<int32_t> fixed_prefix_candidate_counts;
+  std::vector<int32_t> fixed_prefix_result_widths;
 
   OneRecModelInputParams to(const c10::Device& device) const {
     OneRecModelInputParams result = *this;
@@ -121,7 +131,11 @@ struct OneRecModelInputParams {
   void print() const {
     LOG(INFO) << "OneRecModelInputParams:"
               << " rec_stage: "
-              << (rec_stage == RecStage::PREFILL ? "PREFILL" : "DECODE")
+              << (rec_stage == RecStage::PREFILL
+                      ? "PREFILL"
+                      : (rec_stage == RecStage::FIXED_PREFIX_PREFILL
+                             ? "FIXED_PREFIX_PREFILL"
+                             : "DECODE"))
               << " is_hybrid_mode: " << is_hybrid_mode
               << " is_encoder_forward: " << is_encoder_forward
               << " has_encoder_output: " << has_encoder_output
@@ -166,6 +180,12 @@ struct OneRecModelInputParams {
 };
 
 struct OneRecXAttentionParams : public OneRecModelInputParams {
+  // Worker-local fixed-prefix layout: R context lengths and P request indices.
+  std::vector<int32_t> fixed_prefix_context_lengths;
+  // Device INT32 ND[R], shared by every suffix layer for this forward.
+  torch::Tensor fixed_prefix_candidate_counts_tensor;
+  torch::Tensor fixed_prefix_context_lengths_tensor;
+  torch::Tensor fixed_prefix_candidate_to_request;
   std::vector<torch::Tensor> unshared_k_caches;
   std::vector<torch::Tensor> unshared_v_caches;
   std::vector<torch::Tensor> shared_k_caches;
@@ -204,6 +224,18 @@ struct OneRecXAttentionParams : public OneRecModelInputParams {
     }
     if (current_round_tensor.defined()) {
       result.current_round_tensor = safe_to(current_round_tensor, device, true);
+    }
+    if (fixed_prefix_candidate_counts_tensor.defined()) {
+      result.fixed_prefix_candidate_counts_tensor =
+          safe_to(fixed_prefix_candidate_counts_tensor, device);
+    }
+    if (fixed_prefix_context_lengths_tensor.defined()) {
+      result.fixed_prefix_context_lengths_tensor =
+          safe_to(fixed_prefix_context_lengths_tensor, device);
+    }
+    if (fixed_prefix_candidate_to_request.defined()) {
+      result.fixed_prefix_candidate_to_request =
+          safe_to(fixed_prefix_candidate_to_request, device);
     }
     if (debug_selected_token_idxes.defined()) {
       result.debug_selected_token_idxes =

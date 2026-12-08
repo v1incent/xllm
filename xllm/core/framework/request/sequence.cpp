@@ -76,20 +76,37 @@ void Sequence::init_onerec_sequence(
       mm_data_.get<torch::Tensor>(DECODER_CONTEXT_EMBEDDING_NAME);
 
   size_t capacity = kDecoderMaxTokenCount;
+  const rec::FixedPrefixCandidate* fixed_prefix_candidate_ptr = nullptr;
   if (decoder_context_embedding.has_value()) {
-    num_prompt_tokens_ = 0;
     onerec_state.num_decoder_embeddings =
         decoder_context_embedding.value().size(0);
-    capacity =
-        onerec_state.num_decoder_embeddings + capacity - kDecoderBosTokenCount;
+    if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix()) {
+      const auto& candidates = fixed_prefix_candidates();
+      CHECK_LT(index_, candidates.size())
+          << "fixed-prefix sequence has no candidate for sequence index "
+          << index_;
+      fixed_prefix_candidate_ptr = &candidates[index_];
+      num_prompt_tokens_ = 2;
+    } else {
+      num_prompt_tokens_ = 0;
+      capacity = onerec_state.num_decoder_embeddings + capacity -
+                 kDecoderBosTokenCount;
+    }
   } else {
     num_prompt_tokens_ = kDecoderBosTokenCount;
   }
 
   tokens_.resize(capacity);
-  for (size_t i = 0; i < num_prompt_tokens_; ++i) {
-    tokens_[num_tokens_++] = sequence_params_.bos_token_id;
-    token_to_count_map_[sequence_params_.bos_token_id]++;
+  if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix()) {
+    CHECK(fixed_prefix_candidate_ptr != nullptr);
+    tokens_[0] = fixed_prefix_candidate_ptr->sid1;
+    tokens_[1] = fixed_prefix_candidate_ptr->sid2;
+    num_tokens_ = num_prompt_tokens_;
+  } else {
+    for (size_t i = 0; i < num_prompt_tokens_; ++i) {
+      tokens_[num_tokens_++] = sequence_params_.bos_token_id;
+      token_to_count_map_[sequence_params_.bos_token_id]++;
+    }
   }
   volatile_num_prompt_tokens_ = num_prompt_tokens_;
   input_embedding_ = std::move(input_embedding);

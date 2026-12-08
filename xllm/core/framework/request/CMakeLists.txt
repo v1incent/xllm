@@ -47,6 +47,7 @@ cc_library(
     stopping_checker.cpp
     priority_comparator.cpp
   DEPS
+    :rec_fixed_prefix_utils
     :config
     :kv_cache
     :prefix_cache

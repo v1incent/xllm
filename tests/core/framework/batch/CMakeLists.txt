@@ -5,6 +5,7 @@ cc_test(
     batch_test
   SRCS
     batch_test.cpp
+    onerec_fixed_prefix_batch_test.cpp
   DEPS
     :config
     :batch

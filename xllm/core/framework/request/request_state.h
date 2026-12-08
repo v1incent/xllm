@@ -26,12 +26,13 @@ limitations under the License.
 #include <vector>
 
 #include "core/framework/multimodal/mm_data.h"
+#include "core/framework/request/rec_type.h"
+#include "core/framework/request/request_output.h"
+#include "core/framework/request/sample_slot.h"
+#include "core/framework/request/stopping_checker.h"
 #include "core/framework/sampling/json_object_grammar.h"
 #include "core/framework/sampling/sampling_params.h"
-#include "rec_type.h"
-#include "request_output.h"
-#include "sample_slot.h"
-#include "stopping_checker.h"
+#include "core/util/rec_fixed_prefix_utils.h"
 
 namespace xllm {
 
@@ -170,6 +171,8 @@ struct RequestState final {
   RecType rec_type = RecType::kNone;
 
   int32_t bos_token_id = 0;
+
+  std::optional<std::vector<rec::FixedPrefixCandidate>> fixed_prefix_candidates;
 
   // The thread id of the thread pool in the response handler to ensure that
   // stream responses for the same request are executed sequentially during

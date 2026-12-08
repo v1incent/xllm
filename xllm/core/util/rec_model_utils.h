@@ -31,11 +31,12 @@ enum class RecModelKind : int8_t {
 
 // Pipeline strategy types (extensible for future strategies)
 enum class RecPipelineType : uint8_t {
-  kLlmRecDefault = 0,             // LlmRec without mm_data (pure qwen)
-  kLlmRecWithMmData = 1,          // LlmRec with mm_data (qwen + embedding)
-  kOneRecDefault = 2,             // OneRec
-  kLlmRecMultiRoundPipeline = 3,  // LlmRec multi-round pipeline (device loop)
-  kOneRecXAttentionPipeline = 4,  // OneRec xattention pipeline (device loop)
+  kLlmRecDefault = 0,              // LlmRec without mm_data (pure qwen)
+  kLlmRecWithMmData = 1,           // LlmRec with mm_data (qwen + embedding)
+  kOneRecDefault = 2,              // OneRec
+  kLlmRecMultiRoundPipeline = 3,   // LlmRec multi-round pipeline (device loop)
+  kOneRecXAttentionPipeline = 4,   // OneRec xattention pipeline (device loop)
+  kOneRecFixedPrefixPipeline = 5,  // Standalone fixed-prefix wrapper
 };
 
 // Check if Rec multi-round mode is enabled.
@@ -74,7 +75,8 @@ inline bool is_onerec_single_step_mode() {
 
 inline bool is_onerec_pipeline_type(RecPipelineType type) {
   return type == RecPipelineType::kOneRecDefault ||
-         type == RecPipelineType::kOneRecXAttentionPipeline;
+         type == RecPipelineType::kOneRecXAttentionPipeline ||
+         type == RecPipelineType::kOneRecFixedPrefixPipeline;
 }
 
 // Pipeline strategy selector: choose strategy based on RecModelKind
@@ -87,6 +89,11 @@ inline RecPipelineType get_rec_pipeline_type(RecModelKind kind) {
         return RecPipelineType::kLlmRecDefault;
       }
     case RecModelKind::kOneRec:
+      if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix()) {
+        CHECK(is_onerec_xattention_mode())
+            << "OneRec fixed-prefix mode requires xattention mode.";
+        return RecPipelineType::kOneRecFixedPrefixPipeline;
+      }
       return is_onerec_xattention_mode()
                  ? RecPipelineType::kOneRecXAttentionPipeline
                  : RecPipelineType::kOneRecDefault;

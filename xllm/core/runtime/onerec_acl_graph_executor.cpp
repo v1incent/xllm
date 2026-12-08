@@ -532,6 +532,10 @@ class OneRecAclGraphExecutor::Impl final {
         params.parallel.layer_synchronizer != nullptr) {
       return false;
     }
+    if (onerec_params->rec_stage ==
+        OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL) {
+      return false;
+    }
     if (onerec_params->rec_stage == OneRecModelInputParams::RecStage::PREFILL) {
       return RecConfig::get_instance().enable_onerec_prefill_acl_graph();
     }
@@ -544,6 +548,11 @@ class OneRecAclGraphExecutor::Impl final {
                   const ModelInputParams& params) {
     const auto* onerec_params = params.onerec_params();
     CHECK(onerec_params != nullptr);
+    if (onerec_params->rec_stage ==
+        OneRecModelInputParams::RecStage::FIXED_PREFIX_PREFILL) {
+      COUNTER_INC(num_model_execution_total_eager);
+      return model_->forward(tokens, positions, kv_caches, params);
+    }
     const bool is_prefill =
         onerec_params->rec_stage == OneRecModelInputParams::RecStage::PREFILL;
     const char* stage_name = is_prefill ? "prefill" : "decode";

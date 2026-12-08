@@ -180,7 +180,7 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
 
   // CPU affinity settings, format be like:
   // 1,2,3
-  // meaing ith thread attach to logical processor 1,2,3
+  // meaning ith thread attach to logical processor 1,2,3
   // or
   // 1-8
   // meaning ith thread will be attached to first 8 logical processors
@@ -216,7 +216,8 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
 
   /** Whether to enable OneRec xattention async perf in one shot: defer the
    *  output stream sync until output consumption, and let the REC beam search
-   *  and cache select kernels skip their per-call stream sync. Default false. */
+   *  and cache select kernels skip their per-call stream sync. Default false.
+   */
   bool enable_onerec_async_perf;
 
   /** Whether to split NPU cores between two OneRec worker streams */
@@ -233,6 +234,9 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
    * tokenizer_config.json. Empty string = fall back to tokenizer_config.json.
    */
   char constrained_decoding_filter_path[XLLM_META_STRING_FIELD_MAX_LEN];
+
+  /** Whether this REC service accepts OneRec fixed-prefix candidates. */
+  bool enable_onerec_fixed_prefix;
 
 } XLLM_InitOptions;
 
@@ -313,6 +317,14 @@ typedef struct XLLM_CAPI_EXPORT XLLM_RequestParams {
 
   /** Request id */
   char request_id[XLLM_META_STRING_FIELD_MAX_LEN];
+
+  /** Legacy fixed-prefix row count; new callers use fixed_prefix_sids [P,2]. */
+  uint32_t fixed_prefix_candidate_count;
+
+  /** Legacy arrays, retained for ABI 2. Do not combine with fixed_prefix_sids.
+   */
+  const int32_t* fixed_prefix_sid1;
+  const int32_t* fixed_prefix_sid2;
 } XLLM_RequestParams;
 
 /**
@@ -320,7 +332,8 @@ typedef struct XLLM_CAPI_EXPORT XLLM_RequestParams {
  * @note data_type uses numeric values from xllm.proto.DataType.
  */
 typedef struct XLLM_CAPI_EXPORT XLLM_InferInputTensorDesc {
-  /** Tensor name, e.g. sparse_embedding or decoder_context_embedding. */
+  /** Tensor name: embeddings or the INT32 [P,2] fixed_prefix_sids control
+   * input. */
   const char* name;
 
   /** xllm.proto.DataType numeric value. */

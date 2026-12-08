@@ -20,10 +20,12 @@ limitations under the License.
 #include <cstdint>
 #include <memory>
 
+#include "core/common/global_flags.h"
+#include "core/framework/batch/onerec_batch_input_builder.h"
+#include "core/framework/batch/onerec_fixed_prefix_batch_input_builder.h"
+#include "core/framework/batch/onerec_xattention_batch_input_builder.h"
+#include "core/framework/batch/rec_multi_round_batch_input_builder.h"
 #include "core/util/rec_model_utils.h"
-#include "onerec_batch_input_builder.h"
-#include "onerec_xattention_batch_input_builder.h"
-#include "rec_multi_round_batch_input_builder.h"
 
 namespace xllm {
 
@@ -40,7 +42,20 @@ std::unique_ptr<RecBatchInputBuilder> RecBatchInputBuilder::create(
     MPMCThreadPool* thread_pool,
     OneRecBatchInputBuilderCache* perf_cache) {
   switch (rec_type) {
-    case RecType::kOneRec:
+    case RecType::kOneRec: {
+      if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix()) {
+        return std::make_unique<OneRecFixedPrefixBatchInputBuilder>(
+            sequence_groups,
+            allowed_max_tokens,
+            input_embeddings_vec,
+            mm_data_vec,
+            swap_block_transfer_infos,
+            batch_id,
+            args,
+            batch_forward_type,
+            thread_pool,
+            perf_cache);
+      }
       if (is_onerec_xattention_mode()) {
         return std::make_unique<OneRecXAttentionBatchInputBuilder>(
             sequence_groups,
@@ -65,6 +80,7 @@ std::unique_ptr<RecBatchInputBuilder> RecBatchInputBuilder::create(
           batch_forward_type,
           thread_pool,
           perf_cache);
+    }
     case RecType::kLlmRec:
       // Check if Rec multi-round mode is enabled
       if (is_rec_multi_round_mode()) {
