@@ -107,7 +107,7 @@ void set_init_options(BackendType backend_type,
 void transfer_request_params(InferenceType inference_type,
                              const XLLM_RequestParams* request_params,
                              xllm::RequestParams* xllm_request_params) {
-  XLLM_RequestParams final_request_params;
+  XLLM_RequestParams final_request_params{};
   if (nullptr == request_params) {
     if (inference_type == InferenceType::LLM_COMPLETIONS ||
         inference_type == InferenceType::LLM_CHAT_COMPLETIONS) {
@@ -369,6 +369,25 @@ XLLM_Response* handle_inference_request(
 
   xllm::RequestParams xllm_request_params;
   transfer_request_params(inference_type, request_params, &xllm_request_params);
+  std::optional<MMData> rec_mm_data;
+  if constexpr (std::is_same_v<HandlerType, XLLM_REC_Handler>) {
+    if constexpr (std::is_same_v<InputType, MMData>) {
+      rec_mm_data = input;
+    } else if constexpr (std::is_same_v<InputType, std::vector<int>>) {
+      if (extra != nullptr) {
+        rec_mm_data = *static_cast<MMData*>(extra);
+      }
+    }
+    std::string request_params_error;
+    if (!prepare_rec_request_params(inference_type,
+                                    request_params,
+                                    rec_mm_data ? &*rec_mm_data : nullptr,
+                                    &xllm_request_params,
+                                    &request_params_error)) {
+      return build_error_response(
+          request_id, XLLM_StatusCode::kInvalidRequest, request_params_error);
+    }
+  }
   xllm_request_params.request_id = request_id;
   RecPipelineType rec_pipeline_type = RecPipelineType::kLlmRecDefault;
   if constexpr (std::is_same_v<HandlerType, XLLM_REC_Handler>) {
@@ -412,10 +431,15 @@ XLLM_Response* handle_inference_request(
                                                      model_id),
                               xllm_free_response));
             } else {
+              const XLLM_StatusCode status_code =
+                  req_output.status.value().code() ==
+                          StatusCode::INVALID_ARGUMENT
+                      ? XLLM_StatusCode::kInvalidRequest
+                      : XLLM_StatusCode::kInternalError;
               locked_promise->setValue(
                   ResponsePtr(build_error_response(
                                   request_id,
-                                  XLLM_StatusCode::kInternalError,
+                                  status_code,
                                   "RequestOutput status is not ok, message: " +
                                       req_output.status.value().message()),
                               xllm_free_response));
@@ -450,16 +474,13 @@ XLLM_Response* handle_inference_request(
     } else if constexpr (std::is_same_v<HandlerType, XLLM_REC_Handler>) {
       if constexpr (std::is_same_v<InputType, MMData>) {
         handler->master->handle_request(
-            input, xllm_request_params, on_request_complete);
+            std::move(*rec_mm_data), xllm_request_params, on_request_complete);
       } else if constexpr (std::is_same_v<InputType, std::vector<int>>) {
-        if (nullptr != extra) {
-          xllm::MMData* mm_data =
-              dynamic_cast<xllm::MMData*>(static_cast<xllm::MMData*>(extra));
-          CHECK(nullptr != mm_data);
-
-          std::optional<xllm::MMData> opt_mm_data = std::move(*mm_data);
-          handler->master->handle_request(
-              input, opt_mm_data, xllm_request_params, on_request_complete);
+        if (rec_mm_data.has_value()) {
+          handler->master->handle_request(input,
+                                          std::move(rec_mm_data),
+                                          xllm_request_params,
+                                          on_request_complete);
 
         } else {
           handler->master->handle_request("",
@@ -610,21 +631,21 @@ void xllm_free_response(XLLM_Response* resp) {
 
   if (nullptr != resp->output_tensors.entries) {
     for (size_t i = 0; i < resp->output_tensors.entries_size; ++i) {
-      XLLM_InferOutputTensor& ot = resp->output_tensors.entries[i];
-      if (nullptr != ot.name) {
-        delete[] const_cast<char*>(ot.name);
-        ot.name = nullptr;
+      XLLM_InferOutputTensor& output_tensor = resp->output_tensors.entries[i];
+      if (nullptr != output_tensor.name) {
+        delete[] const_cast<char*>(output_tensor.name);
+        output_tensor.name = nullptr;
       }
-      if (nullptr != ot.shape) {
-        delete[] const_cast<int64_t*>(ot.shape);
-        ot.shape = nullptr;
+      if (nullptr != output_tensor.shape) {
+        delete[] const_cast<int64_t*>(output_tensor.shape);
+        output_tensor.shape = nullptr;
       }
-      if (nullptr != ot.data) {
-        delete[] reinterpret_cast<char*>(const_cast<void*>(ot.data));
-        ot.data = nullptr;
+      if (nullptr != output_tensor.data) {
+        delete[] reinterpret_cast<char*>(const_cast<void*>(output_tensor.data));
+        output_tensor.data = nullptr;
       }
-      ot.shape_len = 0;
-      ot.num_elements = 0;
+      output_tensor.shape_len = 0;
+      output_tensor.num_elements = 0;
     }
     delete[] resp->output_tensors.entries;
     resp->output_tensors.entries = nullptr;

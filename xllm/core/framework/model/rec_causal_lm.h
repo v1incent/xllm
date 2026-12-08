@@ -63,6 +63,17 @@ class RecCausalLMImpl : public RecCausalLM {
     return RecCausalLM::supports_onerec_graph();
   }
 
+  torch::Tensor logits(const torch::Tensor& hidden_states,
+                       const torch::Tensor& selected_idxes,
+                       int32_t step,
+                       bool force_full_vocab) override {
+    if constexpr (detail::has_logits_with_full_vocab<Model>::value) {
+      return model_->logits(
+          hidden_states, selected_idxes, step, force_full_vocab);
+    }
+    return logits(hidden_states, selected_idxes, step);
+  }
+
   torch::Tensor get_onerec_graph_encoder_output() const override {
     if constexpr (detail::has_get_onerec_graph_encoder_output<Model>::value) {
       return model_->get_onerec_graph_encoder_output();

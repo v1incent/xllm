@@ -688,6 +688,9 @@ struct ForwardOutput {
   torch::Tensor beam_sequence_group;
   // Parent-aligned cumulative prefix scores.
   torch::Tensor beam_sequence_group_logprobs;
+  // Number of valid beam results for each fixed-prefix request. The tensor
+  // width may be padded to the largest request result width.
+  std::vector<int32_t> beam_sequence_group_result_counts;
 
   // dit output data
   DiTForwardOutput dit_forward_output;

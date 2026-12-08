@@ -144,7 +144,8 @@ const XLLM_InitOptions XLLM_INIT_REC_OPTIONS_DEFAULT = {
     .enable_onerec_async_perf = false,
     .enable_onerec_multistream_core_split = false,
     .onerec_multistream_core_ratio = 0.5,
-    .constrained_decoding_filter_path = ""};
+    .constrained_decoding_filter_path = "",
+    .enable_onerec_fixed_prefix = false};
 
 const XLLM_RequestParams XLLM_REC_REQUEST_PARAMS_DEFAULT = {
     .echo = false,

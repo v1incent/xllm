@@ -142,9 +142,10 @@ class RecWorkerImpl : public LLMWorkerImpl {
     std::unique_ptr<ThreadPool> filter_mask_threadpool_;
   };
 
-  class OneRecXAttentionWorkPipeline final : public RecWorkPipeline {
+  class OneRecXAttentionWorkPipeline : public RecWorkPipeline {
    public:
     explicit OneRecXAttentionWorkPipeline(RecPipelineRuntime& runtime);
+    ~OneRecXAttentionWorkPipeline() override;
 
     ForwardInput prepare_inputs(Batch& batch) override;
 
@@ -153,7 +154,7 @@ class RecWorkerImpl : public LLMWorkerImpl {
 
     std::optional<ForwardOutput> step(const ForwardInput& input) override;
 
-   private:
+   protected:
     struct RecConstraintDeviceTensors {
       torch::Tensor first_token_ids;
       torch::Tensor prefix1_offsets;
@@ -219,6 +220,21 @@ class RecWorkerImpl : public LLMWorkerImpl {
     int32_t max_decode_step_ = 0;
     torch::Tensor beam_width_tensor_;
     torch::Tensor current_round_tensor_;
+  };
+
+  class OneRecFixedPrefixWorkPipeline final
+      : public OneRecXAttentionWorkPipeline {
+   public:
+    explicit OneRecFixedPrefixWorkPipeline(RecPipelineRuntime& runtime)
+        : OneRecXAttentionWorkPipeline(runtime) {}
+    ~OneRecFixedPrefixWorkPipeline() override;
+
+    ForwardInput prepare_inputs(Batch& batch) override;
+
+    void prepare_work_before_execute(const ForwardInput& inputs,
+                                     ForwardInput& processed_inputs) override;
+
+    std::optional<ForwardOutput> step(const ForwardInput& input) override;
   };
 
   class LlmRecWithMmDataWorkPipeline final : public RecWorkPipeline {

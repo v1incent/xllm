@@ -1,6 +1,13 @@
 include(cc_test)
 
 cc_test(
+  NAME rec_fixed_prefix_utils_test
+  NO_NPU_INIT
+  SRCS rec_fixed_prefix_utils_test.cpp
+  DEPS rec_fixed_prefix_utils GTest::gtest_main
+)
+
+cc_test(
   NAME
     util_test
   SRCS
