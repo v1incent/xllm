@@ -19,9 +19,11 @@ limitations under the License.
 #include <torch/torch.h>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -34,6 +36,7 @@ namespace xllm {
 
 class RecSampler;
 class RecConstrainedDecoding;
+class RecDictionarySet;
 struct RecConstraintTables;
 
 class RecWorkerImpl : public LLMWorkerImpl {
@@ -70,6 +73,22 @@ class RecWorkerImpl : public LLMWorkerImpl {
   std::shared_ptr<MPMCThreadPool> input_builder_thread_pool_;
 
  private:
+  struct RecConstraintDeviceTensors {
+    torch::Tensor first_token_ids;
+    torch::Tensor prefix1_offsets;
+    torch::Tensor prefix1_values;
+    torch::Tensor prefix1_pair_keys;
+    torch::Tensor prefix2_value_offsets;
+    torch::Tensor prefix2_values;
+    int64_t max_prefix1_degree = 0;
+    int64_t max_prefix2_degree = 0;
+    bool initialized = false;
+  };
+
+  std::map<std::string, std::shared_ptr<RecConstrainedDecoding>>
+      dictionary_decoders_;
+  std::map<std::string, RecConstraintDeviceTensors> dictionary_device_tables_;
+
   struct RecPipelineRuntime {
     RecPipelineRuntime(RecWorkerImpl& worker) : worker(worker) {}
     RecPipelineRuntime(RecPipelineRuntime&& other) : worker(other.worker) {
@@ -138,7 +157,7 @@ class RecWorkerImpl : public LLMWorkerImpl {
         const std::vector<std::vector<int32_t>>& generated_tokens);
 
     std::unique_ptr<RecSampler> rec_sampler_;
-    std::unique_ptr<RecConstrainedDecoding> constrained_decoding_;
+    std::shared_ptr<RecConstrainedDecoding> constrained_decoding_;
     std::unique_ptr<ThreadPool> filter_mask_threadpool_;
   };
 
@@ -155,17 +174,8 @@ class RecWorkerImpl : public LLMWorkerImpl {
     std::optional<ForwardOutput> step(const ForwardInput& input) override;
 
    protected:
-    struct RecConstraintDeviceTensors {
-      torch::Tensor first_token_ids;
-      torch::Tensor prefix1_offsets;
-      torch::Tensor prefix1_values;
-      torch::Tensor prefix1_pair_keys;
-      torch::Tensor prefix2_value_offsets;
-      torch::Tensor prefix2_values;
-      int64_t max_prefix1_degree = 0;
-      int64_t max_prefix2_degree = 0;
-      bool initialized = false;
-    };
+    using RecConstraintDeviceTensors =
+        RecWorkerImpl::RecConstraintDeviceTensors;
 
     folly::SemiFuture<torch::Tensor> prepare_filter_mask_async(
         const std::vector<std::vector<int32_t>>& generated_tokens);
@@ -204,7 +214,7 @@ class RecWorkerImpl : public LLMWorkerImpl {
                               int32_t num_layers);
 
     std::unique_ptr<RecSampler> rec_sampler_;
-    std::unique_ptr<RecConstrainedDecoding> constrained_decoding_;
+    std::shared_ptr<RecConstrainedDecoding> constrained_decoding_;
     std::unique_ptr<ThreadPool> filter_mask_threadpool_;
     RecConstraintDeviceTensors constraint_device_tensors_;
     std::vector<torch::Tensor> cached_shared_k_caches_;

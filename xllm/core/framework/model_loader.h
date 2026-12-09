@@ -29,6 +29,7 @@ limitations under the License.
 namespace xllm {
 
 class RecVocabDict;
+class RecDictionarySet;
 
 class ModelLoader {
  public:
@@ -42,6 +43,9 @@ class ModelLoader {
     return tokenizer_args_;
   }
   virtual std::shared_ptr<const RecVocabDict> rec_vocab_dict() const {
+    return nullptr;
+  }
+  virtual std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set() const {
     return nullptr;
   }
   virtual std::unique_ptr<Tokenizer> tokenizer() const = 0;
@@ -70,7 +74,7 @@ class ModelLoader {
   // create a model loader from the given path
   static std::unique_ptr<ModelLoader> create(
       const std::string& model_weights_path,
-      std::shared_ptr<const RecVocabDict> rec_vocab_dict = nullptr);
+      std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set = nullptr);
 };
 
 }  // namespace xllm

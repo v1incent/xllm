@@ -32,6 +32,8 @@ limitations under the License.
 #include "common/types.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/multimodal/mm_data.h"
+#include "core/framework/tokenizer/rec_tokenizer.h"
+#include "core/framework/tokenizer/tokenizer_proxy.h"
 #include "core/util/rec_fixed_prefix_utils.h"
 #include "core/util/rec_infer_timing.h"
 #include "models/model_registry.h"
@@ -735,14 +737,6 @@ RecMaster::RecMaster(const Options& options,
     LOG(ERROR) << "Unsupported rec model_type: " << model_args_.model_type();
   }
 
-  if (RecConfig::get_instance().enable_onerec_fixed_prefix()) {
-    fixed_prefix_vocab_dict_ =
-        static_cast<RecEngine*>(engine_.get())->rec_vocab_dict();
-    CHECK(fixed_prefix_vocab_dict_ != nullptr)
-        << "Failed to get fixed-prefix vocab dict, model_path="
-        << options_.model_path();
-  }
-
   if (options_.enable_service_routing()) {
     XServiceClient* xservice_client = XServiceClient::get_instance();
     if (!xservice_client->init(options_.etcd_addr().value_or(""),
@@ -1029,6 +1023,45 @@ std::shared_ptr<Request> RecMaster::build_request_common(
 
   auto fixed_prefix_candidates = sp.fixed_prefix_candidates;
   const bool has_fixed_prefix_input = fixed_prefix_candidates.has_value();
+  RequestSamplingParam sampling_param;
+  if (rec_type_ == RecType::kOneRec &&
+      (RecConfig::get_instance().enable_constrained_decoding() ||
+       !sp.dict_id.empty())) {
+    const auto* proxy =
+        dynamic_cast<const TokenizerProxy*>(engine_->tokenizer());
+    const auto* tokenizer =
+        proxy != nullptr
+            ? proxy->rec_tokenizer()
+            : dynamic_cast<const RecTokenizer*>(engine_->tokenizer());
+    auto selected =
+        tokenizer != nullptr ? tokenizer->with_dictionary(sp.dict_id) : nullptr;
+    if (selected == nullptr) {
+      CALLBACK_WITH_ERROR(
+          StatusCode::INVALID_ARGUMENT,
+          "Unknown or unavailable REC dictionary: " + sp.dict_id);
+      return nullptr;
+    }
+    if (!sp.dict_id.empty() &&
+        !RecConfig::get_instance().enable_constrained_decoding()) {
+      CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
+                          "Dictionary selection requires constrained decoding");
+      return nullptr;
+    }
+    if (!has_fixed_prefix_input &&
+        selected->first_token_count() < std::max<size_t>(1, sp.beam_width)) {
+      CALLBACK_WITH_ERROR(
+          StatusCode::INVALID_ARGUMENT,
+          "REC dictionary has fewer first-token candidates than beam_width; "
+          "reduce beam_width");
+      return nullptr;
+    }
+    sampling_param.dict_id = selected->dictionary_id();
+    sampling_param.rec_tokenizer = std::move(selected);
+  } else if (!sp.dict_id.empty()) {
+    CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
+                        "Dictionary selection requires OneRec");
+    return nullptr;
+  }
   if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() !=
       has_fixed_prefix_input) {
     CALLBACK_WITH_ERROR(
@@ -1048,7 +1081,9 @@ std::shared_ptr<Request> RecMaster::build_request_common(
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT, validation_error);
       return nullptr;
     }
-    if (fixed_prefix_vocab_dict_ == nullptr) {
+    const auto* selected_tokenizer =
+        dynamic_cast<const RecTokenizer*>(sampling_param.rec_tokenizer.get());
+    if (selected_tokenizer == nullptr) {
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
                           "Fixed-prefix vocab dict is unavailable");
       return nullptr;
@@ -1056,12 +1091,9 @@ std::shared_ptr<Request> RecMaster::build_request_common(
     auto unique_candidates = rec::stable_deduplicate_fixed_prefix_candidates(
         fixed_prefix_candidates.value());
     auto valid_candidates = rec::filter_fixed_prefix_candidates(
-        unique_candidates, [this](int32_t sid1, int32_t sid2) {
+        unique_candidates, [selected_tokenizer](int32_t sid1, int32_t sid2) {
           const int32_t prefix[] = {sid1, sid2};
-          return !fixed_prefix_vocab_dict_
-                      ->get_next_tokens_by_prefix_tokens(
-                          Slice<int32_t>(prefix, 2))
-                      .empty();
+          return selected_tokenizer->has_prefix(Slice<int32_t>(prefix, 2));
         });
     if (valid_candidates.empty()) {
       RequestOutput output;
@@ -1089,7 +1121,6 @@ std::shared_ptr<Request> RecMaster::build_request_common(
     best_of = 1;
   }
 
-  RequestSamplingParam sampling_param;
   sampling_param.frequency_penalty = sp.frequency_penalty;
   sampling_param.presence_penalty = sp.presence_penalty;
   sampling_param.repetition_penalty = sp.repetition_penalty;

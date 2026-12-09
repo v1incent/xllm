@@ -17,11 +17,17 @@ limitations under the License.
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <string>
 #include <type_traits>
 
+#include "core/framework/config/model_config.h"
+#include "core/framework/config/rec_config.h"
 #include "core/framework/model/rec_causal_lm.h"
+#include "core/framework/state_dict/rec_dictionary_set.h"
 #include "core/platform/device.h"
 #include "core/platform/platform.h"
 #include "core/util/model_config_utils.h"
@@ -84,7 +90,181 @@ class DummyRecCausalLM final : public RecCausalLM {
   torch::TensorOptions options_;
 };
 
+class HFModelLoaderRecVocabSetTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ModelConfig::get_instance().backend("rec");
+    RecConfig::get_instance().enable_constrained_decoding(true);
+    RecConfig::get_instance().enable_extended_item_info(false);
+    RecConfig::get_instance().constrained_decoding_filter_path("a.bin,b.bin");
+    root_ = std::filesystem::path(::testing::TempDir()) /
+            (std::string("hf_rec_vocab_set_") +
+             ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    std::filesystem::remove_all(root_);
+    std::filesystem::create_directories(root_);
+    std::ofstream(root_ / "config.json")
+        << R"({"model_type":"onerec","vocab_size":16,"torch_dtype":"float32"})";
+    std::ofstream(root_ / "tokenizer_config.json")
+        << R"({"vocab_file":"a.bin"})";
+    // These tests construct loaders without loading any model weights.
+    std::ofstream weights(root_ / "model.safetensors", std::ios::binary);
+    const uint64_t header_size = 2;
+    weights.write(reinterpret_cast<const char*>(&header_size),
+                  sizeof(header_size));
+    weights << "{}";
+    write_dictionary("a.bin", {1, 2, 3});
+    write_dictionary("b.bin", {7, 8, 9});
+  }
+
+  void TearDown() override {
+    std::filesystem::remove_all(root_);
+    ModelConfig::get_instance().backend(old_backend_);
+    RecConfig::get_instance().enable_constrained_decoding(old_decoding_);
+    RecConfig::get_instance().enable_extended_item_info(old_extended_);
+    RecConfig::get_instance().constrained_decoding_filter_path(old_paths_);
+  }
+
+  void write_dictionary(const std::string& filename,
+                        const RecTokenTriple& tokens) {
+    std::ofstream output(root_ / filename, std::ios::binary);
+    const int64_t item = 100;
+    output.write(reinterpret_cast<const char*>(&item), sizeof(item));
+    output.write(reinterpret_cast<const char*>(tokens.data()),
+                 REC_TOKEN_SIZE * sizeof(int32_t));
+  }
+
+  std::filesystem::path root_;
+
+ private:
+  const std::string old_backend_ = ModelConfig::get_instance().backend();
+  const bool old_decoding_ =
+      RecConfig::get_instance().enable_constrained_decoding();
+  const bool old_extended_ =
+      RecConfig::get_instance().enable_extended_item_info();
+  const std::string old_paths_ =
+      RecConfig::get_instance().constrained_decoding_filter_path();
+};
+
 }  // namespace
+
+TEST_F(HFModelLoaderRecVocabSetTest, ReusesTheFullSetWithoutReloadingFiles) {
+  const auto dictionaries =
+      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  std::filesystem::remove(root_ / "a.bin");
+  std::filesystem::remove(root_ / "b.bin");
+  auto loader = ModelLoader::create(root_.string(), dictionaries);
+  ASSERT_NE(loader, nullptr);
+  ASSERT_EQ(loader->rec_vocab_dict_set(), dictionaries);
+  EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->get("b.bin"));
+  EXPECT_EQ(loader->rec_vocab_dict_set()->entries().size(), 2);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       ReusesWrappedSingleVocabularyWithoutReloadingFiles) {
+  const auto dictionaries = RecDictionarySet::load(root_.string(), "a.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  const auto vocabulary = dictionaries->default_dictionary();
+  const auto single_dictionary_set =
+      RecDictionarySet::from_vocab_dict(vocabulary);
+  ASSERT_NE(single_dictionary_set, nullptr);
+  std::filesystem::remove(root_ / "a.bin");
+  auto loader = ModelLoader::create(root_.string(), single_dictionary_set);
+  ASSERT_NE(loader, nullptr);
+  ASSERT_EQ(loader->rec_vocab_dict_set(), single_dictionary_set);
+  EXPECT_EQ(loader->rec_vocab_dict_set()->entries().size(), 1);
+  EXPECT_EQ(loader->rec_vocab_dict_set()->default_id(), "default");
+  EXPECT_EQ(loader->rec_vocab_dict_set()->default_dictionary(), vocabulary);
+  EXPECT_EQ(loader->rec_vocab_dict(), vocabulary);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, SetDeterminesTheDefaultVocabulary) {
+  const auto dictionaries =
+      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  auto loader = HFModelLoader::create(root_.string(), dictionaries);
+  ASSERT_NE(loader, nullptr);
+  EXPECT_EQ(loader->rec_vocab_dict_set(), dictionaries);
+  EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->get("b.bin"));
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, LoadsSingleAndMultipleFilesThroughSets) {
+  for (const std::string& paths : {"a.bin", "b.bin,a.bin"}) {
+    RecConfig::get_instance().constrained_decoding_filter_path(paths);
+    auto loader = ModelLoader::create(root_.string());
+    ASSERT_NE(loader, nullptr);
+    const auto dictionaries = loader->rec_vocab_dict_set();
+    ASSERT_NE(dictionaries, nullptr);
+    EXPECT_EQ(dictionaries->entries().size(), paths == "a.bin" ? 1 : 2);
+    EXPECT_EQ(dictionaries->default_id(), paths == "a.bin" ? "a.bin" : "b.bin");
+    EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->default_dictionary());
+  }
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       SingleVocabularyWithoutConstraintsStillHasOneEntrySet) {
+  RecConfig::get_instance().enable_constrained_decoding(false);
+  RecConfig::get_instance().constrained_decoding_filter_path("a.bin");
+  auto loader = ModelLoader::create(root_.string());
+  ASSERT_NE(loader, nullptr);
+  const auto dictionaries = loader->rec_vocab_dict_set();
+  ASSERT_NE(dictionaries, nullptr);
+  EXPECT_EQ(dictionaries->entries().size(), 1);
+  EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->default_dictionary());
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       NoVocabularyWithoutConstraintsKeepsTheSetAbsent) {
+  RecConfig::get_instance().enable_constrained_decoding(false);
+  RecConfig::get_instance().constrained_decoding_filter_path("");
+  std::ofstream(root_ / "tokenizer_config.json") << "{}";
+  auto loader = ModelLoader::create(root_.string());
+  ASSERT_NE(loader, nullptr);
+  EXPECT_EQ(loader->rec_vocab_dict_set(), nullptr);
+  EXPECT_EQ(loader->rec_vocab_dict(), nullptr);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, InvalidModelConfigReturnsNoLoader) {
+  std::ofstream(root_ / "config.json") << "{";
+  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, MissingModelWeightsReturnNoLoader) {
+  std::filesystem::remove(root_ / "model.safetensors");
+  EXPECT_EQ(HFModelLoader::create(root_.string()), nullptr);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, MissingDictionaryReturnsNoLoader) {
+  std::filesystem::remove(root_ / "a.bin");
+  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, InvalidDictionaryTokensReturnNoLoader) {
+  write_dictionary("a.bin", {1, 2, 16});
+  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       MultipleDictionariesWithoutConstraintsReturnNoLoader) {
+  RecConfig::get_instance().enable_constrained_decoding(false);
+  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       MultipleDictionariesForNonOneRecModelReturnNoLoader) {
+  std::ofstream(root_ / "config.json")
+      << R"({"model_type":"qwen2","vocab_size":16,"torch_dtype":"float32"})";
+  RecConfig::get_instance().constrained_decoding_filter_path("a.bin");
+  ASSERT_NE(ModelLoader::create(root_.string()), nullptr);
+  RecConfig::get_instance().constrained_decoding_filter_path("a.bin,b.bin");
+  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       SetWithoutDefaultDictionaryReturnsNoLoader) {
+  const auto dictionaries = std::make_shared<RecDictionarySet>();
+  EXPECT_EQ(ModelLoader::create(root_.string(), dictionaries), nullptr);
+}
 
 TEST(HFModelLoaderTest, Qwen35DenseBackendAwareModelTypeSelection) {
   JsonReader reader;

@@ -67,6 +67,7 @@ limitations under the License.
 #include "framework/model_loader.h"
 #include "framework/sampling/rec_constrained_decoding.h"
 #include "framework/sampling/rec_sampler.h"
+#include "framework/state_dict/rec_dictionary_set.h"
 #include "framework/state_dict/rec_vocab_dict.h"
 #include "models/model_registry.h"
 #include "util/env_var.h"
@@ -853,22 +854,27 @@ RecWorkerImpl::OneRecWorkPipeline::OneRecWorkPipeline(
     return;
   }
 
-  auto vocab_dict = runtime_.worker.rec_vocab_dict_;
-  CHECK(vocab_dict != nullptr)
-      << "Failed to get RecVocabDict for OneRec constrained decoding, "
-      << "model_path=" << runtime_.worker.model_weights_path_;
-
   const int32_t vocab_size =
       static_cast<int32_t>(runtime_.context->get_model_args().vocab_size());
-  constrained_decoding_ =
-      std::make_unique<RecConstrainedDecoding>(vocab_dict,
-                                               vocab_size,
-                                               runtime_.worker.dtype(),
-                                               runtime_.worker.device(),
-                                               /*use_gen_threadpool=*/false);
-  CHECK(constrained_decoding_->build_mask_cache())
-      << "Failed to build OneRec constrained decoding cache, vocab_size="
-      << vocab_size;
+  CHECK(runtime_.worker.rec_vocab_dict_set_ != nullptr)
+      << "Failed to get REC vocabulary set for OneRec constrained decoding, "
+      << "model_path=" << runtime_.worker.model_weights_path_;
+  for (const auto& entry : runtime_.worker.rec_vocab_dict_set_->entries()) {
+    auto decoder =
+        std::make_shared<RecConstrainedDecoding>(entry.second,
+                                                 vocab_size,
+                                                 runtime_.worker.dtype(),
+                                                 runtime_.worker.device(),
+                                                 /*use_gen_threadpool=*/false);
+    CHECK(decoder->build_mask_cache())
+        << "Failed to build OneRec constrained decoding cache, dictionary="
+        << entry.first << ", vocab_size=" << vocab_size;
+    runtime_.worker.dictionary_decoders_.emplace(entry.first,
+                                                 std::move(decoder));
+  }
+  constrained_decoding_ = runtime_.worker.dictionary_decoders_.at(
+      runtime_.worker.rec_vocab_dict_set_->default_id());
+  runtime_.stream->synchronize();
 }
 
 ForwardInput RecWorkerImpl::OneRecWorkPipeline::prepare_inputs(Batch& batch) {
@@ -909,17 +915,16 @@ RecWorkerImpl::OneRecWorkPipeline::prepare_filter_mask_async(
   folly::Promise<torch::Tensor> promise;
   auto future = promise.getSemiFuture();
 
-  if (!constrained_decoding_ || !filter_mask_threadpool_ ||
-      generated_tokens.empty()) {
+  const auto decoder = constrained_decoding_;
+  if (!decoder || !filter_mask_threadpool_ || generated_tokens.empty()) {
     promise.setValue(torch::Tensor());
     return future;
   }
 
   filter_mask_threadpool_->schedule(
-      [this, generated_tokens, promise = std::move(promise)]() mutable {
+      [decoder, generated_tokens, promise = std::move(promise)]() mutable {
         try {
-          auto filter_mask =
-              constrained_decoding_->generate_mask(generated_tokens);
+          auto filter_mask = decoder->generate_mask(generated_tokens);
           promise.setValue(filter_mask);
         } catch (const std::exception& e) {
           const int32_t batch = static_cast<int32_t>(generated_tokens.size());
@@ -943,6 +948,15 @@ RecWorkerImpl::OneRecWorkPipeline::prepare_filter_mask_async(
 
 std::optional<ForwardOutput> RecWorkerImpl::OneRecWorkPipeline::step(
     const ForwardInput& input) {
+  if (constrained_decoding_ != nullptr) {
+    const std::string& dict_id =
+        runtime_.worker.rec_vocab_dict_set_->resolve_id(
+            input.sampling_params.dict_id);
+    const auto decoder = runtime_.worker.dictionary_decoders_.find(dict_id);
+    CHECK(decoder != runtime_.worker.dictionary_decoders_.end())
+        << "Unknown REC dictionary selected by scheduler: " << dict_id;
+    constrained_decoding_ = decoder->second;
+  }
   Timer timer;
   runtime_.worker.device_.set_device();
 
@@ -1111,27 +1125,39 @@ RecWorkerImpl::OneRecXAttentionWorkPipeline::OneRecXAttentionWorkPipeline(
   if (!RecConfig::get_instance().enable_constrained_decoding()) {
     return;
   }
-  auto vocab_dict = runtime_.worker.rec_vocab_dict_;
-  CHECK(vocab_dict != nullptr)
-      << "Failed to get RecVocabDict for OneRec xattention constrained "
-         "decoding, model_path="
-      << runtime_.worker.model_weights_path_;
-
   const int32_t vocab_size =
       static_cast<int32_t>(runtime_.context->get_model_args().vocab_size());
+  CHECK(runtime_.worker.rec_vocab_dict_set_ != nullptr)
+      << "Failed to get REC vocabulary set for OneRec xattention constrained "
+         "decoding, model_path="
+      << runtime_.worker.model_weights_path_;
+  for (const auto& entry : runtime_.worker.rec_vocab_dict_set_->entries()) {
+    auto decoder =
+        std::make_shared<RecConstrainedDecoding>(entry.second,
+                                                 vocab_size,
+                                                 runtime_.worker.dtype(),
+                                                 runtime_.worker.device(),
+                                                 /*use_gen_threadpool=*/false);
+    CHECK(decoder->build_mask_cache())
+        << "Failed to build OneRec xattention constrained decoding cache, "
+        << "dictionary=" << entry.first << ", vocab_size=" << vocab_size;
+    runtime_.worker.dictionary_decoders_.emplace(entry.first,
+                                                 std::move(decoder));
+
 #if defined(USE_NPU)
-  initialize_constraint_device_tensors(
-      vocab_dict->build_constraint_tables(vocab_size));
+    initialize_constraint_device_tensors(
+        entry.second->build_constraint_tables(vocab_size));
+    runtime_.worker.dictionary_device_tables_.emplace(
+        entry.first, constraint_device_tensors_);
 #endif
-  constrained_decoding_ =
-      std::make_unique<RecConstrainedDecoding>(vocab_dict,
-                                               vocab_size,
-                                               runtime_.worker.dtype(),
-                                               runtime_.worker.device(),
-                                               /*use_gen_threadpool=*/false);
-  CHECK(constrained_decoding_->build_mask_cache())
-      << "Failed to build OneRec xattention constrained decoding cache, "
-      << "vocab_size=" << vocab_size;
+  }
+  constrained_decoding_ = runtime_.worker.dictionary_decoders_.at(
+      runtime_.worker.rec_vocab_dict_set_->default_id());
+#if defined(USE_NPU)
+  constraint_device_tensors_ = runtime_.worker.dictionary_device_tables_.at(
+      runtime_.worker.rec_vocab_dict_set_->default_id());
+#endif
+  runtime_.stream->synchronize();
 }
 
 void RecWorkerImpl::OneRecXAttentionWorkPipeline::
@@ -1606,45 +1632,60 @@ RecWorkerImpl::OneRecXAttentionWorkPipeline::prepare_filter_mask_async(
   folly::Promise<torch::Tensor> promise;
   auto future = promise.getSemiFuture();
 
-  if (!constrained_decoding_ || !filter_mask_threadpool_ ||
-      generated_tokens.empty()) {
+  const auto decoder = constrained_decoding_;
+  if (!decoder || !filter_mask_threadpool_ || generated_tokens.empty()) {
     promise.setValue(torch::Tensor());
     return future;
   }
 
-  filter_mask_threadpool_->schedule(
-      [this, generated_tokens, promise = std::move(promise)]() mutable {
-        try {
-          runtime_.worker.device_.set_device();
-          // The future only orders host work. Produce on the consuming stream.
-          auto stream_guard = runtime_.stream->set_stream_guard();
-          auto filter_mask =
-              constrained_decoding_->generate_mask(generated_tokens);
-          promise.setValue(filter_mask);
-        } catch (const std::exception& e) {
-          const int32_t batch = static_cast<int32_t>(generated_tokens.size());
-          const int32_t seq =
-              batch > 0 ? static_cast<int32_t>(generated_tokens[0].size()) : 0;
-          LOG(ERROR) << "Failed to generate OneRec xattention filter mask, "
-                     << "batch=" << batch << ", seq=" << seq
-                     << ", error=" << e.what();
-          promise.setValue(torch::Tensor());
-        } catch (...) {
-          const int32_t batch = static_cast<int32_t>(generated_tokens.size());
-          const int32_t seq =
-              batch > 0 ? static_cast<int32_t>(generated_tokens[0].size()) : 0;
-          LOG(ERROR) << "Failed to generate OneRec xattention filter mask, "
-                     << "batch=" << batch << ", seq=" << seq
-                     << ", error=unknown";
-          promise.setValue(torch::Tensor());
-        }
-      });
+  filter_mask_threadpool_->schedule([this,
+                                     decoder,
+                                     generated_tokens,
+                                     promise = std::move(promise)]() mutable {
+    try {
+      runtime_.worker.device_.set_device();
+      // The future only orders host work. Produce on the consuming stream.
+      auto stream_guard = runtime_.stream->set_stream_guard();
+      auto filter_mask = decoder->generate_mask(generated_tokens);
+      promise.setValue(filter_mask);
+    } catch (const std::exception& e) {
+      const int32_t batch = static_cast<int32_t>(generated_tokens.size());
+      const int32_t seq =
+          batch > 0 ? static_cast<int32_t>(generated_tokens[0].size()) : 0;
+      LOG(ERROR) << "Failed to generate OneRec xattention filter mask, "
+                 << "batch=" << batch << ", seq=" << seq
+                 << ", error=" << e.what();
+      promise.setValue(torch::Tensor());
+    } catch (...) {
+      const int32_t batch = static_cast<int32_t>(generated_tokens.size());
+      const int32_t seq =
+          batch > 0 ? static_cast<int32_t>(generated_tokens[0].size()) : 0;
+      LOG(ERROR) << "Failed to generate OneRec xattention filter mask, "
+                 << "batch=" << batch << ", seq=" << seq << ", error=unknown";
+      promise.setValue(torch::Tensor());
+    }
+  });
 
   return future;
 }
 
 std::optional<ForwardOutput> RecWorkerImpl::OneRecXAttentionWorkPipeline::step(
     const ForwardInput& input) {
+  if (constrained_decoding_ != nullptr) {
+    const std::string& dict_id =
+        runtime_.worker.rec_vocab_dict_set_->resolve_id(
+            input.sampling_params.dict_id);
+    const auto decoder = runtime_.worker.dictionary_decoders_.find(dict_id);
+    CHECK(decoder != runtime_.worker.dictionary_decoders_.end())
+        << "Unknown REC dictionary selected by scheduler: " << dict_id;
+    constrained_decoding_ = decoder->second;
+#if defined(USE_NPU)
+    const auto tables = runtime_.worker.dictionary_device_tables_.find(dict_id);
+    CHECK(tables != runtime_.worker.dictionary_device_tables_.end())
+        << "Missing REC dictionary constraint tables: " << dict_id;
+    constraint_device_tensors_ = tables->second;
+#endif
+  }
   Timer timer;
   runtime_.worker.device_.set_device();
   const bool trace_stage_timing = enable_onerec_xattention_stage_timing();
@@ -3595,7 +3636,7 @@ void RecWorkerImpl::load_model(std::unique_ptr<ModelLoader> loader) {
   // Create new loaders and load weights for other model instances
   for (size_t i = 1; i < work_pipelines_.size(); ++i) {
     auto model_loader =
-        ModelLoader::create(model_weights_path, rec_vocab_dict_);
+        ModelLoader::create(model_weights_path, rec_vocab_dict_set_);
     CHECK(model_loader != nullptr)
         << "Failed to create ModelLoader for model instance " << i;
     work_pipelines_[i]->runtime().model->load_model(std::move(model_loader));
@@ -4115,8 +4156,13 @@ std::optional<ForwardOutput> RecWorkerImpl::OneRecFixedPrefixWorkPipeline::step(
     candidates[row].logp2 = logp2_accessor[row];
   }
 
-  const auto& vocab_dict = runtime_.worker.rec_vocab_dict_;
-  CHECK(vocab_dict != nullptr);
+  const auto& vocab_dict_set = runtime_.worker.rec_vocab_dict_set_;
+  CHECK(vocab_dict_set != nullptr)
+      << "Fixed-prefix pipeline requires a REC dictionary set";
+  const auto vocab_dict = vocab_dict_set->get(input.sampling_params.dict_id);
+  CHECK(vocab_dict != nullptr)
+      << "Unknown REC dictionary selected by scheduler: "
+      << input.sampling_params.dict_id;
   rec::FixedPrefixSelectionInput selection;
   selection.prefixes = candidates;
   selection.sid3_tokens.resize(candidates.size());

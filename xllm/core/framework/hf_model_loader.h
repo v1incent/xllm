@@ -29,16 +29,21 @@ limitations under the License.
 namespace xllm {
 
 class RecVocabDict;
+class RecDictionarySet;
 
 bool load_quant_cfg(const JsonReader& reader, QuantArgs& quant_args);
 
 class HFModelLoader : public ModelLoader {
  public:
-  HFModelLoader(const std::string& model_weights_path,
-                std::shared_ptr<const RecVocabDict> rec_vocab_dict = nullptr);
+  static std::unique_ptr<HFModelLoader> create(
+      const std::string& model_weights_path,
+      std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set = nullptr);
 
   std::shared_ptr<const RecVocabDict> rec_vocab_dict() const override {
     return rec_vocab_dict_;
+  }
+  std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set() const override {
+    return rec_vocab_dict_set_;
   }
 
   std::unique_ptr<Tokenizer> tokenizer() const override;
@@ -52,6 +57,11 @@ class HFModelLoader : public ModelLoader {
   int64_t get_max_decoder_layer_weight_size() const override;
 
  private:
+  explicit HFModelLoader(
+      const std::string& model_weights_path,
+      std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set);
+
+  bool initialize();
   bool load_args(const std::string& model_weights_path);
   bool load_rec_vocab(const std::string& model_weights_path);
   bool load_model_args(const std::string& model_weights_path);
@@ -64,6 +74,7 @@ class HFModelLoader : public ModelLoader {
   }
   std::string model_weights_path_;
   std::shared_ptr<const RecVocabDict> rec_vocab_dict_;
+  std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set_;
 
   // sorted model weights files
   std::vector<std::string> model_weights_files_;

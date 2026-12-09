@@ -26,6 +26,7 @@ limitations under the License.
 #include "common/metrics.h"
 #include "core/common/global_flags.h"
 #include "core/framework/config/execution_config.h"
+#include "core/framework/state_dict/rec_dictionary_set.h"
 #include "framework/kv_cache/kv_cache_shape.h"
 #include "framework/model/model_args.h"
 #include "framework/model_loader.h"
@@ -79,7 +80,17 @@ OneRecBatchInputBuilderCache* RecEngine::input_builder_cache() {
 void RecEngine::set_rec_vocab_dict(
     std::shared_ptr<const RecVocabDict> rec_vocab_dict) {
   CHECK(tokenizer_ == nullptr);
+  rec_vocab_dict_set_ = RecDictionarySet::from_vocab_dict(rec_vocab_dict);
   rec_vocab_dict_ = std::move(rec_vocab_dict);
+}
+
+void RecEngine::set_rec_vocab_dict_set(
+    std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
+  CHECK(tokenizer_ == nullptr);
+  rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
+  rec_vocab_dict_ = rec_vocab_dict_set_ != nullptr
+                        ? rec_vocab_dict_set_->default_dictionary()
+                        : nullptr;
 }
 
 bool RecEngine::init() {
@@ -100,8 +111,9 @@ bool RecEngine::init() {
 
 bool RecEngine::init_model() {
   const std::string& model_path = options_.model_path();
-  auto model_loader = ModelLoader::create(model_path, rec_vocab_dict_);
+  auto model_loader = ModelLoader::create(model_path, rec_vocab_dict_set_);
   rec_vocab_dict_ = model_loader->rec_vocab_dict();
+  rec_vocab_dict_set_ = model_loader->rec_vocab_dict_set();
 
   tokenizer_ = model_loader->tokenizer();
   CHECK(tokenizer_ != nullptr);
@@ -639,7 +651,7 @@ bool RecEngine::OneRecLocalEnginePipeline::init_model_workers(
   std::vector<folly::SemiFuture<bool>> futures;
   futures.reserve(engine_.workers_.size());
   for (auto& worker : engine_.workers_) {
-    worker->set_rec_vocab_dict(engine_.rec_vocab_dict_);
+    worker->set_rec_vocab_dict_set(engine_.rec_vocab_dict_set_);
     futures.emplace_back(worker->init_model_async(
         model_path,
         ::xllm::ExecutionConfig::get_instance().random_seed(),
@@ -1120,7 +1132,7 @@ bool RecEngine::RecMultiRoundEnginePipeline::init_model_workers(
   std::vector<folly::SemiFuture<bool>> futures;
   futures.reserve(engine_.workers_.size());
   for (auto& worker : engine_.workers_) {
-    worker->set_rec_vocab_dict(engine_.rec_vocab_dict_);
+    worker->set_rec_vocab_dict_set(engine_.rec_vocab_dict_set_);
     futures.emplace_back(worker->init_model_async(
         model_path,
         ::xllm::ExecutionConfig::get_instance().random_seed(),

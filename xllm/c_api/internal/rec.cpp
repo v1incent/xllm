@@ -27,6 +27,7 @@ limitations under the License.
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -40,6 +41,7 @@ limitations under the License.
 #include "core/framework/config/rec_config.h"
 #include "core/framework/config/scheduler_config.h"
 #include "core/framework/model_loader.h"
+#include "core/framework/state_dict/rec_dictionary_set.h"
 #include "core/platform/device_name_utils.h"
 #include "core/platform/platform.h"
 #if defined(USE_NPU)
@@ -47,6 +49,7 @@ limitations under the License.
 #endif
 #include "core/util/cpu_affinity.h"
 #include "core/util/rec_infer_timing.h"
+#include "core/util/rec_model_utils.h"
 #include "core/util/timer.h"
 
 namespace {
@@ -105,6 +108,14 @@ XLLM_CAPI_EXPORT bool xllm_rec_initialize_with_devices(
     XLLM_InitOptions xllm_init_options;
     xllm::helper::set_init_options(
         xllm::helper::BackendType::REC, init_options, &xllm_init_options);
+    if (std::memchr(
+            xllm_init_options.constrained_decoding_filter_path,
+            '\0',
+            sizeof(xllm_init_options.constrained_decoding_filter_path)) ==
+        nullptr) {
+      LOG(ERROR) << "Constrained-decoding path list is not null-terminated";
+      return false;
+    }
     xllm::CpuAffinity::get_instance().set_cpu_affinity(
         xllm_init_options.cpu_affinity);
     int32_t rec_device_index = -1;
@@ -275,6 +286,36 @@ XLLM_CAPI_EXPORT bool xllm_rec_initialize_with_devices(
         .beam_width(::xllm::BeamSearchConfig::get_instance().beam_width())
         .rec_worker_max_concurrency(
             ::xllm::RecConfig::get_instance().rec_worker_max_concurrency());
+    auto model_loader =
+        xllm::ModelLoader::create(normalized_model_path.string());
+    if (model_loader == nullptr) {
+      LOG(ERROR) << "Failed to create model loader for path: "
+                 << normalized_model_path;
+      return false;
+    }
+    const auto rec_model_kind =
+        xllm::get_rec_model_kind(model_loader->model_args().model_type());
+    if (rec_model_kind == xllm::RecModelKind::kNone) {
+      LOG(ERROR) << "Unsupported rec model_type: "
+                 << model_loader->model_args().model_type();
+      return false;
+    }
+    const auto dictionaries = model_loader->rec_vocab_dict_set();
+    const bool multiple_dictionaries =
+        dictionaries != nullptr && dictionaries->entries().size() > 1;
+    if (multiple_dictionaries &&
+        (options.enable_disagg_pd() || options.enable_schedule_overlap() ||
+         options.nnodes() > 1)) {
+      LOG(ERROR) << "Multi-dictionary REC requires fixed-step, "
+                    "non-disaggregated scheduling";
+      return false;
+    }
+    if (multiple_dictionaries &&
+        rec_model_kind != xllm::RecModelKind::kOneRec) {
+      LOG(ERROR) << "Multi-dictionary REC currently supports only OneRec, "
+                 << "model_type=" << model_loader->model_args().model_type();
+      return false;
+    }
     LOG(INFO)
         << "REC C API runtime config:"
         << ", enable_rec_prefill_only="

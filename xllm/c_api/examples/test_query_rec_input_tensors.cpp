@@ -39,6 +39,7 @@ constexpr int32_t kString = 8;
 
 struct DemoOptions {
   std::string model;
+  std::string dictionary;
   std::string device = "npu:0";
   std::string sparse;
   std::string context;
@@ -63,7 +64,8 @@ DemoOptions parse_options(int argc, char** argv) {
   for (int32_t i = 1; i < argc; ++i) {
     const std::string key(argv[i]);
     if (key == "--help") {
-      std::cout << "--model DIR [--device npu:0] [--sparse FLOAT32.bin] "
+      std::cout << "--model DIR [--dict DICT_ID] [--device npu:0] "
+                   "[--sparse FLOAT32.bin] "
                    "[--context FLOAT32.bin] [--hidden 2048] [--seq-len 8] "
                    "[--filter PATH] [--beam-width 128] [--top-k 128] "
                    "[--rounds 3] [--requests 2] [--threads 1] [--workers 1] "
@@ -77,6 +79,8 @@ DemoOptions parse_options(int argc, char** argv) {
     const std::string value(argv[i]);
     if (key == "--model") {
       result.model = value;
+    } else if (key == "--dict") {
+      result.dictionary = value;
     } else if (key == "--device") {
       result.device = value;
     } else if (key == "--sparse") {
@@ -328,6 +332,10 @@ int main(int argc, char** argv) {
       // so temperature=0 retains deterministic beam search semantics.
       params.top_logprobs = demo.top_k;
       params.logprobs = true;
+      std::snprintf(params.dict_id,
+                    sizeof(params.dict_id),
+                    "%s",
+                    demo.dictionary.c_str());
       std::snprintf(params.request_id,
                     sizeof(params.request_id),
                     "migration-demo-%d-%zu",
@@ -391,9 +399,9 @@ int main(int argc, char** argv) {
             const std::string actual = infer(variant, n);
             if (actual != references[variant]) {
               if (!demo.output.empty()) {
-                const std::string path =
-                    demo.output + ".request-" + std::to_string(n) +
-                    "-variant-" + std::to_string(variant) + ".txt";
+                const std::string path = demo.output + ".request-" +
+                                         std::to_string(n) + "-variant-" +
+                                         std::to_string(variant) + ".txt";
                 std::ofstream difference(path);
                 difference << actual;
                 if (!difference) {

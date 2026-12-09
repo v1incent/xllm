@@ -208,7 +208,6 @@ class RecMaster : public Master {
   ModelArgs model_args_;
   RecType rec_type_ = RecType::kNone;
   std::unique_ptr<ThreadPool> threadpool_;
-  std::shared_ptr<const RecVocabDict> fixed_prefix_vocab_dict_;
   std::unique_ptr<Tokenizer> tokenizer_;
   // chat template instance
   std::unique_ptr<JinjaChatTemplate> chat_template_;

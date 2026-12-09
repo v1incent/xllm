@@ -27,6 +27,9 @@ extern "C" {
 // Maximum length for meta string fields (includes '\0' terminator)
 #define XLLM_META_STRING_FIELD_MAX_LEN 128
 
+// Maximum length for the constrained-decoding path list, including '\0'.
+#define XLLM_CONSTRAINED_DECODING_FILTER_PATH_MAX_LEN 2048
+
 // Major version of the public C ABI. A mismatch requires recompilation.
 #define XLLM_C_ABI_VERSION_MAJOR 1
 
@@ -227,13 +230,15 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
   double onerec_multistream_core_ratio;
 
   /**
-   * Relative filename of the constrained decoding filter file (e.g.
-   * `beam_search_filter.bin`), resolved against the model weights directory
-   * with the same semantics as `vocab_file` in tokenizer_config.json. When
-   * non-empty, this value takes priority over `vocab_file` in
-   * tokenizer_config.json. Empty string = fall back to tokenizer_config.json.
+   * Comma-separated constrained-decoding dictionary paths. Relative paths
+   * are resolved against the model weights directory; absolute paths are
+   * used directly. File basenames, including extensions, are dictionary IDs.
+   * The first path is the default dictionary. Empty string falls back to
+   * the single `vocab_file` in tokenizer_config.json.
+   * Callers must be rebuilt with the matching header and shared library.
    */
-  char constrained_decoding_filter_path[XLLM_META_STRING_FIELD_MAX_LEN];
+  char constrained_decoding_filter_path
+      [XLLM_CONSTRAINED_DECODING_FILTER_PATH_MAX_LEN];
 
   /** Whether this REC service accepts OneRec fixed-prefix candidates. */
   bool enable_onerec_fixed_prefix;
@@ -325,6 +330,9 @@ typedef struct XLLM_CAPI_EXPORT XLLM_RequestParams {
    */
   const int32_t* fixed_prefix_sid1;
   const int32_t* fixed_prefix_sid2;
+
+  /** Optional recommendation dictionary selected for this request */
+  char dict_id[XLLM_META_STRING_FIELD_MAX_LEN];
 } XLLM_RequestParams;
 
 /**
