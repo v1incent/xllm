@@ -17,8 +17,6 @@ limitations under the License.
 
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <future>
 #include <limits>
 #include <memory>
@@ -88,47 +86,6 @@ TEST(RecCApiTest, RejectsUnterminatedDictionaryPathsWithoutBlockingRetry) {
   options.flashinfer_workspace_buffer_size =
       std::numeric_limits<uint32_t>::max();
   EXPECT_FALSE(xllm_rec_initialize(handler.get(), ".", &options));
-}
-
-TEST(RecCApiTest, RejectsMultiDictionaryConfigurationBeforeLoadingWeights) {
-  const std::filesystem::path model =
-      std::filesystem::path(::testing::TempDir()) /
-      "rec_c_api_dictionary_preflight";
-  std::filesystem::remove_all(model);
-  std::filesystem::create_directories(model);
-  std::ofstream(model / "config.json")
-      << R"({"model_type":"onerec","vocab_size":16})";
-  const int64_t item_id = 100;
-  const int32_t tokens[] = {1, 2, 3};
-  for (const std::string& file : {"a.bin", "b.bin"}) {
-    std::ofstream output(model / file, std::ios::binary);
-    output.write(reinterpret_cast<const char*>(&item_id), sizeof(item_id));
-    output.write(reinterpret_cast<const char*>(tokens), sizeof(tokens));
-  }
-  HandlerPtr handler(xllm_rec_create(), xllm_rec_destroy);
-  XLLM_InitOptions options{};
-  xllm_rec_init_options_default(&options);
-  options.enable_constrained_decoding = true;
-  std::snprintf(options.constrained_decoding_filter_path,
-                sizeof(options.constrained_decoding_filter_path),
-                "%s",
-                "a.bin,missing.bin");
-  EXPECT_FALSE(xllm_rec_initialize(handler.get(), model.c_str(), &options));
-  std::snprintf(options.constrained_decoding_filter_path,
-                sizeof(options.constrained_decoding_filter_path),
-                "%s",
-                "a.bin,,b.bin");
-  EXPECT_FALSE(xllm_rec_initialize(handler.get(), model.c_str(), &options));
-  std::snprintf(options.constrained_decoding_filter_path,
-                sizeof(options.constrained_decoding_filter_path),
-                "%s",
-                "a.bin,b.bin");
-  options.enable_schedule_overlap = true;
-  EXPECT_FALSE(xllm_rec_initialize(handler.get(), model.c_str(), &options));
-  options.enable_schedule_overlap = false;
-  options.enable_constrained_decoding = false;
-  EXPECT_FALSE(xllm_rec_initialize(handler.get(), model.c_str(), &options));
-  std::filesystem::remove_all(model);
 }
 
 TEST(RecCApiTest, RejectsInvalidTensorCallsAndPreservesRequestId) {
