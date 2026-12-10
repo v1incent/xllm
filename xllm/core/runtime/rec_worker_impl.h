@@ -154,10 +154,10 @@ class RecWorkerImpl : public LLMWorkerImpl {
 
    private:
     folly::SemiFuture<torch::Tensor> prepare_filter_mask_async(
-        const std::vector<std::vector<int32_t>>& generated_tokens);
+        const std::vector<std::vector<int32_t>>& generated_tokens,
+        std::shared_ptr<RecConstrainedDecoding> decoder);
 
     std::unique_ptr<RecSampler> rec_sampler_;
-    std::shared_ptr<RecConstrainedDecoding> constrained_decoding_;
     std::unique_ptr<ThreadPool> filter_mask_threadpool_;
   };
 
@@ -178,20 +178,24 @@ class RecWorkerImpl : public LLMWorkerImpl {
         RecWorkerImpl::RecConstraintDeviceTensors;
 
     folly::SemiFuture<torch::Tensor> prepare_filter_mask_async(
-        const std::vector<std::vector<int32_t>>& generated_tokens);
+        const std::vector<std::vector<int32_t>>& generated_tokens,
+        std::shared_ptr<RecConstrainedDecoding> decoder);
 
-    void initialize_constraint_device_tensors(
+    RecConstraintDeviceTensors build_constraint_device_tensors(
         const RecConstraintTables& tables);
 
-    bool can_use_device_constraints(const SamplingParameters& sampling_params,
-                                    int32_t current_step,
-                                    int32_t beam_width) const;
+    bool can_use_device_constraints(
+        const SamplingParameters& sampling_params,
+        int32_t current_step,
+        int32_t beam_width,
+        const RecConstraintDeviceTensors& constraint_device_tensors) const;
 
     SampleOutput sample_with_device_constraints(
         torch::Tensor& logits,
         const SamplingParameters& sampling_params,
         const torch::Tensor& sequence_group,
-        int32_t current_step) const;
+        int32_t current_step,
+        const RecConstraintDeviceTensors& constraint_device_tensors) const;
 
     void allocate_unshared_kv_caches();
 
@@ -214,9 +218,7 @@ class RecWorkerImpl : public LLMWorkerImpl {
                               int32_t num_layers);
 
     std::unique_ptr<RecSampler> rec_sampler_;
-    std::shared_ptr<RecConstrainedDecoding> constrained_decoding_;
     std::unique_ptr<ThreadPool> filter_mask_threadpool_;
-    RecConstraintDeviceTensors constraint_device_tensors_;
     std::vector<torch::Tensor> cached_shared_k_caches_;
     std::vector<torch::Tensor> cached_shared_v_caches_;
     std::vector<torch::Tensor> cached_unshared_k_caches_;
