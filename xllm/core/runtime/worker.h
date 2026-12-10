@@ -44,7 +44,8 @@ class Worker {
 
   ~Worker();
 
-  void set_rec_vocab_dict(std::shared_ptr<const RecVocabDict> rec_vocab_dict);
+  void set_rec_vocab_dict_set(
+      std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set);
 
   // initialize model, cache manager. blocking call
   bool init_model(const std::string& model_weights_path,

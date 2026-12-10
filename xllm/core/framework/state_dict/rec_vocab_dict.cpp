@@ -38,6 +38,15 @@ void check_token_id(int32_t token_id, int32_t vocab_size, const char* name) {
 }  // namespace
 
 bool RecVocabDict::initialize(const std::string& vocab_file) {
+  return initialize(
+      vocab_file,
+      ::xllm::RecConfig::get_instance().enable_extended_item_info(),
+      ::xllm::RecConfig::get_instance().enable_constrained_decoding());
+}
+
+bool RecVocabDict::initialize(const std::string& vocab_file,
+                              bool extended_item_info,
+                              bool constrained_decoding) {
   if (initialized_) {
     return true;
   }
@@ -109,11 +118,14 @@ bool RecVocabDict::initialize(const std::string& vocab_file) {
   int64_t item_id = 0;
   RecTokenTriple tokens;
 
-  if (!::xllm::RecConfig::get_instance().enable_extended_item_info()) {
+  if (!extended_item_info) {
     const size_t line_size = tokens_size + itemid_size;
+    if (file_size % line_size != 0) {
+      return fail_with_error("Incomplete REC dictionary record: " + vocab_file);
+    }
     while (ifs.read(reinterpret_cast<char*>(&item_id), itemid_size) &&
            ifs.read(reinterpret_cast<char*>(tokens.data()), tokens_size)) {
-      if (::xllm::RecConfig::get_instance().enable_constrained_decoding()) {
+      if (constrained_decoding) {
         for (int32_t i = 0; i < tokens.size(); ++i) {
           std::vector<int32_t> prefix_tokens;
           for (int32_t j = 0; j < i; ++j) {
@@ -174,7 +186,7 @@ bool RecVocabDict::initialize(const std::string& vocab_file) {
         return fail_with_error("Failed to read token ids from " + vocab_file);
       }
 
-      if (::xllm::RecConfig::get_instance().enable_constrained_decoding()) {
+      if (constrained_decoding) {
         for (int32_t i = 0; i < tokens.size(); ++i) {
           std::vector<int32_t> prefix_tokens;
           for (int32_t j = 0; j < i; ++j) {

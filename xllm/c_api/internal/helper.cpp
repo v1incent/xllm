@@ -145,6 +145,7 @@ void transfer_request_params(InferenceType inference_type,
   xllm_request_params->top_logprobs = final_request_params.top_logprobs;
   xllm_request_params->temperature = final_request_params.temperature;
   xllm_request_params->request_id = final_request_params.request_id;
+  xllm_request_params->dict_id = final_request_params.dict_id;
   xllm_request_params->ttlt_slo_ms = final_request_params.ttlt_slo_ms;
   xllm_request_params->ttft_slo_ms = final_request_params.ttft_slo_ms;
   xllm_request_params->tpot_slo_ms = final_request_params.tpot_slo_ms;

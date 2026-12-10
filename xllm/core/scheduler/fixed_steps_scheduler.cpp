@@ -68,6 +68,7 @@ void FixedStepsScheduler::handle_prefill_requests(
   //
   // NOTE: preempted requests will be pushed in waiting_priority_queue,
   // they may contain many sequences, so we should check here.
+  std::vector<std::shared_ptr<Request>> deferred_dictionaries;
   bool budget_exhausted = false;
   bool blocks_exhausted = false;
   const bool requires_kv_cache =
@@ -99,6 +100,14 @@ void FixedStepsScheduler::handle_prefill_requests(
       finished_requests.emplace_back(request);
       // remove the request from the priority queue
       prefill_queue_->pop_top();
+      continue;
+    }
+
+    if (!running_requests_.empty() &&
+        request->state().sampling_param.dict_id !=
+            running_requests_.front()->state().sampling_param.dict_id) {
+      prefill_queue_->pop_top();
+      deferred_dictionaries.emplace_back(std::move(request));
       continue;
     }
 
@@ -175,6 +184,9 @@ void FixedStepsScheduler::handle_prefill_requests(
                                       prefill_sequences_budget.end());
   }
 
+  for (auto& request : deferred_dictionaries) {
+    prefill_queue_->push(std::move(request));
+  }
   const bool resource_temporarily_exhausted =
       blocks_exhausted || !can_schedule_under_kv_threshold();
   const bool should_defer_resource_exhausted =

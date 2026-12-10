@@ -53,6 +53,10 @@ class RecTokenizer : public Tokenizer {
 
   std::unique_ptr<Tokenizer> clone() const override;
 
+  const std::shared_ptr<const RecVocabDict>& vocab_dict() const {
+    return vocab_dict_;
+  }
+
  private:
   TokenizerArgs args_;
 

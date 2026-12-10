@@ -76,6 +76,10 @@ class RecVocabDict final {
    */
   bool initialize(const std::string& vocab_file);
 
+  bool initialize(const std::string& vocab_file,
+                  bool extended_item_info,
+                  bool constrained_decoding);
+
   /**
    * @brief Get the corresponding item ID list through a token ID triplet
    * Appends up to each_conversion_threshold sampled dictionary entries;

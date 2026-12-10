@@ -26,6 +26,8 @@ limitations under the License.
 #include "common/metrics.h"
 #include "core/common/global_flags.h"
 #include "core/framework/config/execution_config.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
+#include "core/framework/tokenizer/rec_tokenizer.h"
 #include "framework/kv_cache/kv_cache_shape.h"
 #include "framework/model/model_args.h"
 #include "framework/model_loader.h"
@@ -76,10 +78,20 @@ OneRecBatchInputBuilderCache* RecEngine::input_builder_cache() {
   return cache.get();
 }
 
-void RecEngine::set_rec_vocab_dict(
-    std::shared_ptr<const RecVocabDict> rec_vocab_dict) {
+void RecEngine::set_rec_vocab_dict_set(
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
   CHECK(tokenizer_ == nullptr);
-  rec_vocab_dict_ = std::move(rec_vocab_dict);
+  rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
+}
+
+std::shared_ptr<const RecTokenizer> RecEngine::rec_tokenizer(
+    const std::string& dict_id) const {
+  if (rec_vocab_dict_set_ == nullptr) {
+    return nullptr;
+  }
+  const auto found =
+      rec_tokenizers_.find(rec_vocab_dict_set_->resolve_id(dict_id));
+  return found == rec_tokenizers_.end() ? nullptr : found->second;
 }
 
 bool RecEngine::init() {
@@ -100,11 +112,12 @@ bool RecEngine::init() {
 
 bool RecEngine::init_model() {
   const std::string& model_path = options_.model_path();
-  auto model_loader = ModelLoader::create(model_path, rec_vocab_dict_);
-  rec_vocab_dict_ = model_loader->rec_vocab_dict();
-
-  tokenizer_ = model_loader->tokenizer();
-  CHECK(tokenizer_ != nullptr);
+  auto model_loader = ModelLoader::create(model_path, rec_vocab_dict_set_);
+  if (model_loader == nullptr) {
+    LOG(ERROR) << "Failed to create model loader for path: " << model_path;
+    return false;
+  }
+  rec_vocab_dict_set_ = model_loader->rec_vocab_dict_set();
 
   args_ = model_loader->model_args();
   quant_args_ = model_loader->quant_args();
@@ -124,6 +137,20 @@ bool RecEngine::init_model() {
     return false;
   }
 #endif
+  tokenizer_ = model_loader->tokenizer();
+  CHECK(tokenizer_ != nullptr);
+
+  // Requests share immutable tokenizers created once per vocabulary.
+  rec_tokenizers_.clear();
+  if (rec_vocab_dict_set_ != nullptr) {
+    rec_tokenizers_.reserve(rec_vocab_dict_set_->entries().size());
+    for (const auto& entry : rec_vocab_dict_set_->entries()) {
+      rec_tokenizers_.emplace(entry.first,
+                              std::make_shared<RecTokenizer>(
+                                  model_path, tokenizer_args_, entry.second));
+    }
+  }
+
   pipeline_ = create_pipeline(pipeline_type, *this);
   // LlmRec-specific initialization
   if (rec_model_kind_ == RecModelKind::kLlmRec) {
@@ -639,7 +666,7 @@ bool RecEngine::OneRecLocalEnginePipeline::init_model_workers(
   std::vector<folly::SemiFuture<bool>> futures;
   futures.reserve(engine_.workers_.size());
   for (auto& worker : engine_.workers_) {
-    worker->set_rec_vocab_dict(engine_.rec_vocab_dict_);
+    worker->set_rec_vocab_dict_set(engine_.rec_vocab_dict_set_);
     futures.emplace_back(worker->init_model_async(
         model_path,
         ::xllm::ExecutionConfig::get_instance().random_seed(),
@@ -1120,7 +1147,7 @@ bool RecEngine::RecMultiRoundEnginePipeline::init_model_workers(
   std::vector<folly::SemiFuture<bool>> futures;
   futures.reserve(engine_.workers_.size());
   for (auto& worker : engine_.workers_) {
-    worker->set_rec_vocab_dict(engine_.rec_vocab_dict_);
+    worker->set_rec_vocab_dict_set(engine_.rec_vocab_dict_set_);
     futures.emplace_back(worker->init_model_async(
         model_path,
         ::xllm::ExecutionConfig::get_instance().random_seed(),

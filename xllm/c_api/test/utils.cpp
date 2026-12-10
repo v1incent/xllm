@@ -407,6 +407,9 @@ void PbToXllmRequestParams(const c_api_test::XLLM_RequestParams& pb,
                pb.request_id().c_str(),
                XLLM_META_STRING_FIELD_MAX_LEN - 1);
   out->request_id[XLLM_META_STRING_FIELD_MAX_LEN - 1] = '\0';
+  std::strncpy(
+      out->dict_id, pb.dict_id().c_str(), XLLM_META_STRING_FIELD_MAX_LEN - 1);
+  out->dict_id[XLLM_META_STRING_FIELD_MAX_LEN - 1] = '\0';
 }
 
 void XllmRequestParamsToPb(const XLLM_RequestParams& in,
@@ -430,6 +433,7 @@ void XllmRequestParamsToPb(const XLLM_RequestParams& in,
   pb->set_repetition_penalty(in.repetition_penalty);
   pb->set_temperature(in.temperature);
   pb->set_request_id(in.request_id);
+  pb->set_dict_id(in.dict_id);
 }
 
 void PbToXllmChatMessage(const c_api_test::XLLM_ChatMessage& pb,

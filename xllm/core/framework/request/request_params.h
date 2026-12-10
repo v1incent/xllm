@@ -78,6 +78,8 @@ struct RequestParams {
 
   // request id
   std::string request_id;
+  // Optional recommendation dictionary selected for this request.
+  std::string dict_id;
   std::string service_request_id = "";
   std::string source_xservice_addr = "";
   std::string x_request_id;
