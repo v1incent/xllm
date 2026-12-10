@@ -18,7 +18,6 @@ limitations under the License.
 #include <filesystem>
 
 #include "fast_tokenizer.h"
-#include "rec_tokenizer.h"
 #include "sentencepiece_tokenizer.h"
 #include "tiktoken_tokenizer.h"
 
@@ -74,10 +73,6 @@ std::string TokenizerProxy::id_to_token(int32_t id) const {
 
 size_t TokenizerProxy::vocab_size() const {
   return get_tls_tokenizer()->vocab_size();
-}
-
-const RecTokenizer* TokenizerProxy::rec_tokenizer() const {
-  return dynamic_cast<const RecTokenizer*>(tokenizer_.get());
 }
 
 Tokenizer* TokenizerProxy::get_tls_tokenizer() const {

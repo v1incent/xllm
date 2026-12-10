@@ -24,11 +24,11 @@ limitations under the License.
 
 namespace xllm {
 
-class Tokenizer;
+class RecVocabDict;
 
 struct RequestSamplingParam {
   std::string dict_id;
-  std::shared_ptr<const Tokenizer> rec_tokenizer;
+  std::shared_ptr<const RecVocabDict> rec_vocab_dict;
   float frequency_penalty = 0.0;
   float presence_penalty = 0.0;
   float repetition_penalty = 1.0;

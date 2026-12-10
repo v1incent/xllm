@@ -24,6 +24,7 @@ limitations under the License.
 #include "core/util/rec_item_sampling.h"
 
 namespace xllm {
+class RecVocabDict;
 class Tokenizer;
 struct SequenceOutput;
 
@@ -50,8 +51,10 @@ inline std::vector<size_t> select_unique_rec_item_indices(
   return indices;
 }
 
+// A bound request vocabulary takes precedence, including unknown SID results.
 void decode_rec_items(const Tokenizer& tokenizer,
                       bool skip_special_tokens,
                       size_t sequence_index,
-                      SequenceOutput& output);
+                      SequenceOutput& output,
+                      const RecVocabDict* vocab_dict = nullptr);
 }  // namespace xllm

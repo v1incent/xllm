@@ -27,7 +27,6 @@ limitations under the License.
 #include <vector>
 
 #include "core/framework/config/rec_config.h"
-#include "core/framework/tokenizer/rec_tokenizer.h"
 #include "core/util/rec_fixed_prefix_utils.h"
 
 namespace xllm {
@@ -189,31 +188,23 @@ TEST_F(RecVocabDictSetTest, FallbackVocabFileIsNotParsedAsAList) {
 TEST_F(RecVocabDictSetTest, KeepsItemAndSidMappingsIndependent) {
   const auto dictionaries = load("a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
-  RecTokenizer tokenizer(root_.string(),
-                         TokenizerArgs{},
-                         dictionaries->default_dictionary(),
-                         dictionaries);
-  auto first = tokenizer.with_dictionary("default");
-  auto second = tokenizer.with_dictionary("b.bin");
+  const auto first = dictionaries->get("default");
+  const auto second = dictionaries->get("b.bin");
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
-  EXPECT_EQ(first->dictionary_id(), "a.bin");
-  EXPECT_EQ(second->dictionary_id(), "b.bin");
-  EXPECT_EQ(tokenizer.with_dictionary("unknown.bin"), nullptr);
+  EXPECT_EQ(dictionaries->resolve_id("default"), "a.bin");
+  EXPECT_EQ(dictionaries->resolve_id("b.bin"), "b.bin");
+  EXPECT_EQ(dictionaries->get("unknown.bin"), nullptr);
   std::vector<int32_t> tokens;
-  ASSERT_TRUE(second->encode(100, &tokens));
+  ASSERT_TRUE(second->get_tokens_by_item(100, &tokens));
   EXPECT_EQ(tokens, (std::vector<int32_t>{7, 8, 9}));
   tokens.clear();
-  EXPECT_FALSE(second->encode(200, &tokens));
-  const std::vector<int32_t> sid{1, 2, 3};
+  EXPECT_FALSE(second->get_tokens_by_item(200, &tokens));
+  const RecTokenTriple sid{1, 2, 3};
   std::vector<int64_t> first_items;
   std::vector<int64_t> second_items;
-  ASSERT_TRUE(first->decode(Slice<int32_t>(sid),
-                            /*skip_special_tokens=*/false,
-                            &first_items));
-  ASSERT_TRUE(second->decode(Slice<int32_t>(sid),
-                             /*skip_special_tokens=*/false,
-                             &second_items));
+  ASSERT_TRUE(first->get_items_by_tokens(sid, &first_items));
+  ASSERT_TRUE(second->get_items_by_tokens(sid, &second_items));
   EXPECT_EQ(first_items, (std::vector<int64_t>{100}));
   EXPECT_EQ(second_items, (std::vector<int64_t>{300}));
 }
@@ -221,11 +212,7 @@ TEST_F(RecVocabDictSetTest, KeepsItemAndSidMappingsIndependent) {
 TEST_F(RecVocabDictSetTest, FixedPrefixesUseTheSelectedDictionary) {
   const auto dictionaries = load("a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
-  RecTokenizer tokenizer(root_.string(),
-                         TokenizerArgs{},
-                         dictionaries->default_dictionary(),
-                         dictionaries);
-  auto selected = tokenizer.with_dictionary("b.bin");
+  const auto selected = dictionaries->get("b.bin");
   ASSERT_NE(selected, nullptr);
   const std::vector<rec::FixedPrefixCandidate> candidates{
       {7, 8}, {1, 2}, {5, 6}, {7, 8}};
@@ -234,14 +221,53 @@ TEST_F(RecVocabDictSetTest, FixedPrefixesUseTheSelectedDictionary) {
   const auto filtered = rec::filter_fixed_prefix_candidates(
       unique, [&selected](int32_t sid1, int32_t sid2) {
         const int32_t prefix[] = {sid1, sid2};
-        return selected->has_prefix(Slice<int32_t>(prefix, 2));
+        return !selected
+                    ->get_next_tokens_by_prefix_tokens(
+                        Slice<int32_t>(prefix, 2))
+                    .empty();
       });
   ASSERT_EQ(filtered.size(), 2);
   EXPECT_EQ(filtered.front().sid1, 7);
   EXPECT_EQ(filtered.back().sid1, 1);
   EXPECT_EQ(dictionaries->get("a.bin")->first_token_count(), 1);
   const std::vector<int32_t> missing_prefix{5, 6};
-  EXPECT_FALSE(selected->has_prefix(Slice<int32_t>(missing_prefix)));
+  EXPECT_TRUE(
+      selected->get_next_tokens_by_prefix_tokens(Slice<int32_t>(missing_prefix))
+          .empty());
+}
+
+TEST_F(RecVocabDictSetTest, SelectedVocabularySurvivesSetRelease) {
+  auto dictionaries = load("a.bin,b.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  const auto selected = dictionaries->get("b.bin");
+  ASSERT_NE(selected, nullptr);
+  const auto beam_vocabulary = selected;
+  dictionaries.reset();
+  std::vector<int64_t> items;
+  ASSERT_TRUE(beam_vocabulary->get_items_by_tokens({1, 2, 3}, &items));
+  EXPECT_EQ(items, (std::vector<int64_t>{300}));
+}
+
+TEST_F(RecVocabDictSetTest, ConcurrentSelectionsKeepMappingsIndependent) {
+  const auto dictionaries = load("a.bin,b.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  std::vector<std::future<std::vector<int64_t>>> results;
+  results.reserve(8);
+  for (int32_t index = 0; index < 8; ++index) {
+    const std::string dict_id = index % 2 == 0 ? "a.bin" : "b.bin";
+    const auto selected = dictionaries->get(dict_id);
+    ASSERT_NE(selected, nullptr);
+    results.emplace_back(std::async(std::launch::async, [selected] {
+      std::vector<int64_t> items;
+      selected->get_items_by_tokens({1, 2, 3}, &items);
+      return items;
+    }));
+  }
+  for (size_t index = 0; index < results.size(); ++index) {
+    const std::vector<int64_t> expected =
+        index % 2 == 0 ? std::vector<int64_t>{100} : std::vector<int64_t>{300};
+    EXPECT_EQ(results[index].get(), expected);
+  }
 }
 
 TEST_F(RecVocabDictSetTest, FixedPrefixSid3UsesTheSelectedDictionary) {

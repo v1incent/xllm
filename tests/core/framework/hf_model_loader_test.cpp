@@ -185,7 +185,6 @@ TEST_F(HFModelLoaderRecVocabSetTest,
                                          loader->rec_vocab_dict_set());
   auto* rec_tokenizer = dynamic_cast<RecTokenizer*>(tokenizer.get());
   ASSERT_NE(rec_tokenizer, nullptr);
-  EXPECT_EQ(rec_tokenizer->dictionary_id(), "default");
   std::vector<int32_t> tokens;
   ASSERT_TRUE(rec_tokenizer->encode(/*item_id=*/100, &tokens));
   EXPECT_EQ(tokens, (std::vector<int32_t>{1, 2, 3}));
@@ -207,16 +206,15 @@ TEST_F(HFModelLoaderRecVocabSetTest,
                                          loader->rec_vocab_dict_set());
   auto* rec_tokenizer = dynamic_cast<RecTokenizer*>(tokenizer.get());
   ASSERT_NE(rec_tokenizer, nullptr);
-  EXPECT_EQ(rec_tokenizer->dictionary_id(), "b.bin");
   std::vector<int32_t> tokens;
   ASSERT_TRUE(rec_tokenizer->encode(/*item_id=*/100, &tokens));
   EXPECT_EQ(tokens, (std::vector<int32_t>{7, 8, 9}));
 
-  auto selected_tokenizer = rec_tokenizer->with_dictionary("a.bin");
-  ASSERT_NE(selected_tokenizer, nullptr);
-  EXPECT_EQ(selected_tokenizer->dictionary_id(), "a.bin");
+  const auto selected_vocabulary = loader->rec_vocab_dict_set()->get("a.bin");
+  ASSERT_NE(selected_vocabulary, nullptr);
   tokens.clear();
-  ASSERT_TRUE(selected_tokenizer->encode(/*item_id=*/100, &tokens));
+  ASSERT_TRUE(
+      selected_vocabulary->get_tokens_by_item(/*item_id=*/100, &tokens));
   EXPECT_EQ(tokens, (std::vector<int32_t>{1, 2, 3}));
   tokens.clear();
   ASSERT_TRUE(rec_tokenizer->encode(/*item_id=*/100, &tokens));

@@ -32,8 +32,7 @@ limitations under the License.
 #include "common/types.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/multimodal/mm_data.h"
-#include "core/framework/tokenizer/rec_tokenizer.h"
-#include "core/framework/tokenizer/tokenizer_proxy.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 #include "core/util/rec_fixed_prefix_utils.h"
 #include "core/util/rec_infer_timing.h"
 #include "models/model_registry.h"
@@ -1027,15 +1026,9 @@ std::shared_ptr<Request> RecMaster::build_request_common(
   if (rec_type_ == RecType::kOneRec &&
       (RecConfig::get_instance().enable_constrained_decoding() ||
        !sp.dict_id.empty())) {
-    const auto* proxy =
-        dynamic_cast<const TokenizerProxy*>(engine_->tokenizer());
-    const auto* tokenizer =
-        proxy != nullptr
-            ? proxy->rec_tokenizer()
-            : dynamic_cast<const RecTokenizer*>(engine_->tokenizer());
-    auto selected =
-        tokenizer != nullptr ? tokenizer->with_dictionary(sp.dict_id) : nullptr;
-    if (selected == nullptr) {
+    const auto& dict_set = engine_->rec_vocab_dict_set();
+    auto vocab_dict = dict_set != nullptr ? dict_set->get(sp.dict_id) : nullptr;
+    if (vocab_dict == nullptr) {
       CALLBACK_WITH_ERROR(
           StatusCode::INVALID_ARGUMENT,
           "Unknown or unavailable REC dictionary: " + sp.dict_id);
@@ -1048,15 +1041,15 @@ std::shared_ptr<Request> RecMaster::build_request_common(
       return nullptr;
     }
     if (!has_fixed_prefix_input &&
-        selected->first_token_count() < std::max<size_t>(1, sp.beam_width)) {
+        vocab_dict->first_token_count() < std::max<size_t>(1, sp.beam_width)) {
       CALLBACK_WITH_ERROR(
           StatusCode::INVALID_ARGUMENT,
           "REC dictionary has fewer first-token candidates than beam_width; "
           "reduce beam_width");
       return nullptr;
     }
-    sampling_param.dict_id = selected->dictionary_id();
-    sampling_param.rec_tokenizer = std::move(selected);
+    sampling_param.dict_id = dict_set->resolve_id(sp.dict_id);
+    sampling_param.rec_vocab_dict = std::move(vocab_dict);
   } else if (!sp.dict_id.empty()) {
     CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
                         "Dictionary selection requires OneRec");
@@ -1081,9 +1074,8 @@ std::shared_ptr<Request> RecMaster::build_request_common(
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT, validation_error);
       return nullptr;
     }
-    const auto* selected_tokenizer =
-        dynamic_cast<const RecTokenizer*>(sampling_param.rec_tokenizer.get());
-    if (selected_tokenizer == nullptr) {
+    const auto& vocab_dict = sampling_param.rec_vocab_dict;
+    if (vocab_dict == nullptr) {
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
                           "Fixed-prefix vocab dict is unavailable");
       return nullptr;
@@ -1091,9 +1083,12 @@ std::shared_ptr<Request> RecMaster::build_request_common(
     auto unique_candidates = rec::stable_deduplicate_fixed_prefix_candidates(
         fixed_prefix_candidates.value());
     auto valid_candidates = rec::filter_fixed_prefix_candidates(
-        unique_candidates, [selected_tokenizer](int32_t sid1, int32_t sid2) {
+        unique_candidates, [&vocab_dict](int32_t sid1, int32_t sid2) {
           const int32_t prefix[] = {sid1, sid2};
-          return selected_tokenizer->has_prefix(Slice<int32_t>(prefix, 2));
+          return !vocab_dict
+                      ->get_next_tokens_by_prefix_tokens(
+                          Slice<int32_t>(prefix, 2))
+                      .empty();
         });
     if (valid_candidates.empty()) {
       RequestOutput output;

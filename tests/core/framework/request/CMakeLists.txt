@@ -167,5 +167,5 @@ cc_test(
   SRCS
     rec_item_decode_test.cpp
     ${PROJECT_SOURCE_DIR}/xllm/core/framework/request/rec_item_utils.cpp
-  DEPS :config :tokenizer GTest::gtest_main
+  DEPS :config :tokenizer :state_dict GTest::gtest_main
 )

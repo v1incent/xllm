@@ -19,8 +19,6 @@ limitations under the License.
 
 namespace xllm {
 
-class RecTokenizer;
-
 class TokenizerProxy : public Tokenizer {
  public:
   TokenizerProxy(std::unique_ptr<Tokenizer> tokenizer);
@@ -53,8 +51,6 @@ class TokenizerProxy : public Tokenizer {
   size_t vocab_size() const override;
 
   std::unique_ptr<Tokenizer> clone() const override;
-
-  const RecTokenizer* rec_tokenizer() const;
 
  private:
   Tokenizer* get_tls_tokenizer() const;

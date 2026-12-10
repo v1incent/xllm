@@ -19,13 +19,15 @@ limitations under the License.
 #include "core/framework/config/rec_config.h"
 #include "core/framework/request/rec_type.h"
 #include "core/framework/request/request_output.h"
+#include "core/framework/state_dict/rec_vocab_dict.h"
 #include "core/framework/tokenizer/tokenizer.h"
 
 namespace xllm {
 void decode_rec_items(const Tokenizer& tokenizer,
                       bool skip_special_tokens,
                       size_t sequence_index,
-                      SequenceOutput& output) {
+                      SequenceOutput& output,
+                      const RecVocabDict* vocab_dict) {
   const auto& config = RecConfig::get_instance();
   constexpr size_t kItemTokenCount = static_cast<size_t>(REC_TOKEN_SIZE);
   if (!config.enable_convert_tokens_to_item() || output.token_ids.empty() ||
@@ -39,15 +41,24 @@ void decode_rec_items(const Tokenizer& tokenizer,
        offset += kItemTokenCount) {
     const Slice<int32_t> tokens(output.token_ids.data() + offset,
                                 kItemTokenCount);
+    RecTokenTriple token_triple;
+    std::copy(tokens.begin(), tokens.end(), token_triple.begin());
     std::vector<RecItemInfo> infos;
-    if (extended && tokenizer.decode_item_infos(tokens, &infos) &&
+    if (extended &&
+        (vocab_dict != nullptr
+             ? vocab_dict->get_item_infos_by_tokens(token_triple, &infos)
+             : tokenizer.decode_item_infos(tokens, &infos)) &&
         !infos.empty()) {
       candidates.insert(candidates.end(), infos.begin(), infos.end());
       continue;
     }
     // Older dictionaries/tokenizers may have IDs without extended metadata.
     std::vector<int64_t> ids;
-    if (!tokenizer.decode(tokens, skip_special_tokens, &ids)) {
+    const bool decoded =
+        vocab_dict != nullptr
+            ? vocab_dict->get_items_by_tokens(token_triple, &ids)
+            : tokenizer.decode(tokens, skip_special_tokens, &ids);
+    if (!decoded) {
       continue;
     }
     candidates.reserve(candidates.size() + ids.size());

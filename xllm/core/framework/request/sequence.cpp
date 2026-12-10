@@ -123,13 +123,12 @@ void Sequence::generate_onerec_streaming_output(const Slice<int32_t>& ids,
 
 void Sequence::generate_onerec_output(const Slice<int32_t>& ids,
                                       size_t size,
-                                      const Tokenizer& default_tokenizer,
+                                      const Tokenizer& tokenizer,
                                       SequenceOutput& output) const {
-  const auto* selected =
+  const auto* vocab_dict =
       sequence_params_.sampling_param
-          ? sequence_params_.sampling_param->rec_tokenizer.get()
+          ? sequence_params_.sampling_param->rec_vocab_dict.get()
           : nullptr;
-  const Tokenizer& tokenizer = selected ? *selected : default_tokenizer;
   output.index = index_;
   if (output_embedding_.defined()) {
     output.embedding = output_embedding_;
@@ -150,8 +149,11 @@ void Sequence::generate_onerec_output(const Slice<int32_t>& ids,
       }
     }
   }
-  decode_rec_items(
-      tokenizer, sequence_params_.skip_special_tokens, index_, output);
+  decode_rec_items(tokenizer,
+                   sequence_params_.skip_special_tokens,
+                   index_,
+                   output,
+                   vocab_dict);
 }
 
 Sequence::Sequence(size_t index,

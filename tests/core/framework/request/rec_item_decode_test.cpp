@@ -124,6 +124,10 @@ class RecItemDecodeTest : public ::testing::Test {
         model_version_, TokenizerArgs{}, vocab_dict_);
   }
 
+  std::shared_ptr<const RecVocabDict> request_vocab_dict() const {
+    return vocab_dict_;
+  }
+
   void expect_metadata(const SequenceOutput& output,
                        const std::vector<int64_t>& expected_ids) const {
     ASSERT_EQ(output.item_ids_list, expected_ids);
@@ -195,6 +199,83 @@ TEST_F(RecItemDecodeTest, IdsOnlyTokenizerRetainsLegacyFallback) {
   EXPECT_EQ(output.item_infos_list.front().item_id, 101);
   EXPECT_TRUE(output.item_infos_list.front().did.empty());
   EXPECT_TRUE(output.item_infos_list.front().type.empty());
+}
+
+TEST_F(RecItemDecodeTest, RequestVocabularyOverridesDefaultTokenizer) {
+  IdsOnlyTokenizer tokenizer;
+  const auto vocabulary = request_vocab_dict();
+  SequenceOutput output{};
+  output.token_ids = {4, 5, 6};
+  decode_rec_items(tokenizer,
+                   /*skip_special_tokens=*/true,
+                   /*sequence_index=*/0,
+                   output,
+                   vocabulary.get());
+  expect_metadata(output, {202});
+}
+
+TEST_F(RecItemDecodeTest, RequestVocabularyDoesNotFallbackOnUnknownSid) {
+  IdsOnlyTokenizer tokenizer;
+  const auto vocabulary = request_vocab_dict();
+  SequenceOutput output{};
+  output.token_ids = {7, 8, 9};
+  decode_rec_items(tokenizer,
+                   /*skip_special_tokens=*/true,
+                   /*sequence_index=*/0,
+                   output,
+                   vocabulary.get());
+  EXPECT_TRUE(output.item_ids_list.empty());
+  EXPECT_TRUE(output.item_infos_list.empty());
+  EXPECT_FALSE(output.item_info.has_value());
+}
+
+TEST_F(RecItemDecodeTest, RequestVocabularyReturnsIdsWithoutExtendedInfo) {
+  RecConfig::get_instance().enable_extended_item_info(false);
+  IdsOnlyTokenizer tokenizer;
+  const auto vocabulary = request_vocab_dict();
+  SequenceOutput output{};
+  output.token_ids = {1, 2, 3, 4, 5, 6};
+  decode_rec_items(tokenizer,
+                   /*skip_special_tokens=*/true,
+                   /*sequence_index=*/0,
+                   output,
+                   vocabulary.get());
+  EXPECT_EQ(output.item_ids_list, (std::vector<int64_t>{101, 202}));
+  EXPECT_EQ(output.item_ids, 101);
+  EXPECT_TRUE(output.item_infos_list.empty());
+  EXPECT_FALSE(output.item_info.has_value());
+}
+
+TEST_F(RecItemDecodeTest, RequestVocabularyPreservesSamplingAndDeduplication) {
+  RecConfig::get_instance().each_conversion_threshold(2);
+  const auto default_tokenizer = make_tokenizer();
+  IdsOnlyTokenizer tokenizer;
+  const auto vocabulary = request_vocab_dict();
+  for (size_t sequence_index = 0; sequence_index < 4; ++sequence_index) {
+    SequenceOutput expected{};
+    expected.token_ids = {1, 2, 3, 4, 5, 6, 1, 2, 3};
+    SequenceOutput selected{};
+    selected.token_ids = expected.token_ids;
+    decode_rec_items(*default_tokenizer,
+                     /*skip_special_tokens=*/true,
+                     sequence_index,
+                     expected);
+    decode_rec_items(tokenizer,
+                     /*skip_special_tokens=*/true,
+                     sequence_index,
+                     selected,
+                     vocabulary.get());
+    EXPECT_EQ(selected.item_ids_list, expected.item_ids_list);
+    ASSERT_EQ(selected.item_infos_list.size(), expected.item_infos_list.size());
+    for (size_t index = 0; index < expected.item_infos_list.size(); ++index) {
+      EXPECT_EQ(selected.item_infos_list[index].item_id,
+                expected.item_infos_list[index].item_id);
+      EXPECT_EQ(selected.item_infos_list[index].did,
+                expected.item_infos_list[index].did);
+      EXPECT_EQ(selected.item_infos_list[index].type,
+                expected.item_infos_list[index].type);
+    }
+  }
 }
 
 }  // namespace
