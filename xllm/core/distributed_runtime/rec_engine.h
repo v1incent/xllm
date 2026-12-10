@@ -55,6 +55,9 @@ class RecEngine : public Engine {
 
   bool init() override;
 
+  // The default REC tokenizer is the default entry in the per-dictionary cache.
+  const Tokenizer* tokenizer() const override;
+
   void set_rec_vocab_dict_set(
       std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set);
 
@@ -62,6 +65,7 @@ class RecEngine : public Engine {
     return rec_vocab_dict_set_;
   }
 
+  // Empty IDs and "default" select the default entry; unknown IDs return null.
   std::shared_ptr<const RecTokenizer> rec_tokenizer(
       const std::string& dict_id) const;
 
@@ -213,7 +217,7 @@ class RecEngine : public Engine {
   runtime::Options options_;
   std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set_;
   std::unordered_map<std::string, std::shared_ptr<const RecTokenizer>>
-      rec_tokenizers_;
+      rec_tokenizers_by_dict_id_;
   torch::ScalarType dtype_;
   QuantArgs quant_args_;
 

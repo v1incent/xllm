@@ -1029,14 +1029,14 @@ std::shared_ptr<Request> RecMaster::build_request_common(
       (RecConfig::get_instance().enable_constrained_decoding() ||
        !sp.dict_id.empty())) {
     const auto& dict_set = engine_->rec_vocab_dict_set();
-    auto rec_tokenizer = engine_->rec_tokenizer(sp.dict_id);
-    if (rec_tokenizer == nullptr) {
+    auto selected_rec_tokenizer = engine_->rec_tokenizer(sp.dict_id);
+    if (selected_rec_tokenizer == nullptr) {
       CALLBACK_WITH_ERROR(
           StatusCode::INVALID_ARGUMENT,
           "Unknown or unavailable REC dictionary: " + sp.dict_id);
       return nullptr;
     }
-    vocab_dict = rec_tokenizer->vocab_dict();
+    vocab_dict = selected_rec_tokenizer->vocab_dict();
     if (!sp.dict_id.empty() &&
         !RecConfig::get_instance().enable_constrained_decoding()) {
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
@@ -1044,7 +1044,7 @@ std::shared_ptr<Request> RecMaster::build_request_common(
       return nullptr;
     }
     sampling_param.dict_id = dict_set->resolve_id(sp.dict_id);
-    sampling_param.rec_tokenizer = std::move(rec_tokenizer);
+    sampling_param.rec_tokenizer = std::move(selected_rec_tokenizer);
   } else if (!sp.dict_id.empty()) {
     CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
                         "Dictionary selection requires OneRec");

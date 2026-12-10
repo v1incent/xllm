@@ -514,10 +514,14 @@ std::shared_ptr<const RecVocabDict> HFModelLoader::rec_vocab_dict() const {
 }
 
 std::unique_ptr<Tokenizer> HFModelLoader::tokenizer() const {
+  // The single-tokenizer interface explicitly selects the default vocabulary.
+  const auto default_rec_vocab_dict =
+      rec_vocab_dict_set_ != nullptr ? rec_vocab_dict_set_->default_dictionary()
+                                     : nullptr;
   return TokenizerFactory::create_tokenizer(model_weights_path_,
                                             tokenizer_args_,
                                             /*proxy=*/true,
-                                            rec_vocab_dict_set_);
+                                            default_rec_vocab_dict);
 }
 
 std::vector<std::unique_ptr<StateDict>>& HFModelLoader::get_state_dicts() {

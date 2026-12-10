@@ -25,7 +25,7 @@ limitations under the License.
 
 namespace xllm {
 
-class RecVocabDictSet;
+class RecVocabDict;
 
 class TokenizerFactory {
  public:
@@ -33,7 +33,7 @@ class TokenizerFactory {
       const std::string& model_weights_path,
       TokenizerArgs tokenizer_args,
       bool proxy = true,
-      std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set = nullptr);
+      std::shared_ptr<const RecVocabDict> rec_vocab_dict = nullptr);
 };
 
 }  // namespace xllm

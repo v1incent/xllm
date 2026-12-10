@@ -80,8 +80,17 @@ OneRecBatchInputBuilderCache* RecEngine::input_builder_cache() {
 
 void RecEngine::set_rec_vocab_dict_set(
     std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
-  CHECK(tokenizer_ == nullptr);
+  CHECK(tokenizer() == nullptr);
   rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
+}
+
+const Tokenizer* RecEngine::tokenizer() const {
+  if (rec_tokenizers_by_dict_id_.empty()) {
+    return Engine::tokenizer();
+  }
+  const auto default_rec_tokenizer =
+      rec_tokenizer(rec_vocab_dict_set_->default_id());
+  return default_rec_tokenizer.get();
 }
 
 std::shared_ptr<const RecTokenizer> RecEngine::rec_tokenizer(
@@ -90,8 +99,8 @@ std::shared_ptr<const RecTokenizer> RecEngine::rec_tokenizer(
     return nullptr;
   }
   const auto found =
-      rec_tokenizers_.find(rec_vocab_dict_set_->resolve_id(dict_id));
-  return found == rec_tokenizers_.end() ? nullptr : found->second;
+      rec_tokenizers_by_dict_id_.find(rec_vocab_dict_set_->resolve_id(dict_id));
+  return found == rec_tokenizers_by_dict_id_.end() ? nullptr : found->second;
 }
 
 bool RecEngine::init() {
@@ -137,19 +146,21 @@ bool RecEngine::init_model() {
     return false;
   }
 #endif
-  tokenizer_ = model_loader->tokenizer();
-  CHECK(tokenizer_ != nullptr);
-
-  // Requests share immutable tokenizers created once per vocabulary.
-  rec_tokenizers_.clear();
-  if (rec_vocab_dict_set_ != nullptr) {
-    rec_tokenizers_.reserve(rec_vocab_dict_set_->entries().size());
+  // Default and request-selected REC tokenizers share the same cache.
+  rec_tokenizers_by_dict_id_.clear();
+  if (tokenizer_args_.tokenizer_type() == "rec" &&
+      rec_vocab_dict_set_ != nullptr) {
+    rec_tokenizers_by_dict_id_.reserve(rec_vocab_dict_set_->entries().size());
     for (const auto& entry : rec_vocab_dict_set_->entries()) {
-      rec_tokenizers_.emplace(entry.first,
-                              std::make_shared<RecTokenizer>(
-                                  model_path, tokenizer_args_, entry.second));
+      rec_tokenizers_by_dict_id_.emplace(
+          entry.first,
+          std::make_shared<RecTokenizer>(
+              model_path, tokenizer_args_, entry.second));
     }
+  } else {
+    tokenizer_ = model_loader->tokenizer();
   }
+  CHECK(tokenizer() != nullptr);
 
   pipeline_ = create_pipeline(pipeline_type, *this);
   // LlmRec-specific initialization
