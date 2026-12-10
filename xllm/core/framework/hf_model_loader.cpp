@@ -472,34 +472,16 @@ bool load_quant_cfg(const JsonReader& reader, QuantArgs& quant_args) {
       reader, quant_args, only_expert_per_group);
 }
 
-std::unique_ptr<HFModelLoader> HFModelLoader::create(
-    const std::string& model_weights_path,
-    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
-  auto loader = std::unique_ptr<HFModelLoader>(
-      new HFModelLoader(model_weights_path, std::move(rec_vocab_dict_set)));
-  if (!loader->initialize()) {
-    return nullptr;
-  }
-  return loader;
-}
-
 HFModelLoader::HFModelLoader(
     const std::string& model_weights_path,
     std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set)
     : model_weights_path_(model_weights_path),
-      rec_vocab_dict_set_(std::move(rec_vocab_dict_set)) {}
-
-bool HFModelLoader::initialize() {
-  const std::string& model_weights_path = model_weights_path_;
-  if (rec_vocab_dict_set_ != nullptr &&
-      rec_vocab_dict_set_->default_dictionary() == nullptr) {
-    LOG(ERROR) << "REC dictionary set must contain its default dictionary";
-    return false;
-  }
-  if (!load_args(model_weights_path)) {
-    LOG(ERROR) << "Failed to load model args from " << model_weights_path;
-    return false;
-  }
+      rec_vocab_dict_set_(std::move(rec_vocab_dict_set)) {
+  CHECK(rec_vocab_dict_set_ == nullptr ||
+        rec_vocab_dict_set_->default_dictionary() != nullptr)
+      << "REC dictionary set must contain its default dictionary";
+  CHECK(load_args(model_weights_path))
+      << "Failed to load model args from " << model_weights_path;
   // try to load safetensors first
   for (const auto& entry :
        std::filesystem::directory_iterator(model_weights_path)) {
@@ -508,27 +490,21 @@ bool HFModelLoader::initialize() {
       model_weights_files_.push_back(entry.path().string());
     }
   }
-  if (model_weights_files_.empty()) {
-    LOG(ERROR) << "Failed to find model weights files in "
-               << model_weights_path;
-    return false;
-  }
+  CHECK(!model_weights_files_.empty())
+      << "Failed to find model weights files in " << model_weights_path;
   // sort the model weights files by name
   std::sort(model_weights_files_.begin(), model_weights_files_.end());
 
-  if (::xllm::ModelConfig::get_instance().backend() == "rec" &&
-      is_onerec_model_type(args_.model_type()) &&
-      rec_vocab_dict_set_ == nullptr) {
-    if (!load_rec_vocab(model_weights_path)) {
-      LOG(ERROR) << "Failed to load rec content from " << model_weights_path;
-      return false;
-    }
-  }
   threadpool_ = std::make_unique<ThreadPool>(
       /*num_threads=*/32,
       /*cpu_binding=*/false,
       /*pool_name=*/"HFModelLoader.load_weights");
-  return true;
+  if (::xllm::ModelConfig::get_instance().backend() == "rec" &&
+      is_onerec_model_type(args_.model_type()) &&
+      rec_vocab_dict_set_ == nullptr) {
+    CHECK(load_rec_vocab(model_weights_path))
+        << "Failed to load rec content from " << model_weights_path;
+  }
 }
 
 std::shared_ptr<const RecVocabDict> HFModelLoader::rec_vocab_dict() const {

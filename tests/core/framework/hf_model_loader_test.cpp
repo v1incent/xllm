@@ -224,7 +224,7 @@ TEST_F(HFModelLoaderRecVocabSetTest, SetDeterminesTheDefaultVocabulary) {
   const auto dictionaries =
       RecVocabDictSet::load(root_.string(), "b.bin,a.bin");
   ASSERT_NE(dictionaries, nullptr);
-  auto loader = HFModelLoader::create(root_.string(), dictionaries);
+  auto loader = std::make_unique<HFModelLoader>(root_.string(), dictionaries);
   ASSERT_NE(loader, nullptr);
   EXPECT_EQ(loader->rec_vocab_dict_set(), dictionaries);
   EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->get("b.bin"));
@@ -302,26 +302,32 @@ TEST_F(HFModelLoaderRecVocabSetTest,
   EXPECT_EQ(loader->rec_vocab_dict(), nullptr);
 }
 
-TEST_F(HFModelLoaderRecVocabSetTest, InvalidModelConfigReturnsNoLoader) {
+TEST_F(HFModelLoaderRecVocabSetTest,
+       InvalidModelConfigFailsDuringConstruction) {
   std::ofstream(root_ / "config.json") << "{";
-  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
-}
-
-TEST_F(HFModelLoaderRecVocabSetTest, MissingModelWeightsReturnNoLoader) {
-  std::filesystem::remove(root_ / "model.safetensors");
-  EXPECT_EQ(HFModelLoader::create(root_.string()), nullptr);
-}
-
-TEST_F(HFModelLoaderRecVocabSetTest, MissingDictionaryReturnsNoLoader) {
-  std::filesystem::remove(root_ / "a.bin");
-  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+  EXPECT_DEATH(ModelLoader::create(root_.string()),
+               "Failed to load model args");
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest,
-       NoVocabularyWithConstraintsReturnsNoLoader) {
+       MissingModelWeightsFailDuringConstruction) {
+  std::filesystem::remove(root_ / "model.safetensors");
+  EXPECT_DEATH(std::make_unique<HFModelLoader>(root_.string()),
+               "Failed to find model weights files");
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, MissingDictionaryFailsDuringConstruction) {
+  std::filesystem::remove(root_ / "a.bin");
+  EXPECT_DEATH(ModelLoader::create(root_.string()),
+               "Failed to load rec content");
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       NoVocabularyWithConstraintsFailsDuringConstruction) {
   RecConfig::get_instance().constrained_decoding_filter_path("");
   std::ofstream(root_ / "tokenizer_config.json") << "{}";
-  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+  EXPECT_DEATH(ModelLoader::create(root_.string()),
+               "Failed to load rec content");
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest,
@@ -329,7 +335,8 @@ TEST_F(HFModelLoaderRecVocabSetTest,
   RecConfig::get_instance().constrained_decoding_filter_path(" \t\n");
   std::ofstream(root_ / "tokenizer_config.json")
       << nlohmann::json{{"vocab_file", " \t\n"}};
-  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+  EXPECT_DEATH(ModelLoader::create(root_.string()),
+               "Failed to load rec content");
   RecConfig::get_instance().enable_constrained_decoding(false);
   auto loader = ModelLoader::create(root_.string());
   ASSERT_NE(loader, nullptr);
@@ -349,12 +356,14 @@ TEST_F(HFModelLoaderRecVocabSetTest,
                                      "a.bin,,b.bin"}) {
       SCOPED_TRACE(paths);
       RecConfig::get_instance().constrained_decoding_filter_path(paths);
-      EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+      EXPECT_DEATH(ModelLoader::create(root_.string()),
+                   "Failed to load rec content");
     }
   }
 }
 
-TEST_F(HFModelLoaderRecVocabSetTest, InvalidConfiguredPathsReturnNoLoader) {
+TEST_F(HFModelLoaderRecVocabSetTest,
+       InvalidConfiguredPathsFailDuringConstruction) {
   RecConfig::get_instance().constrained_decoding_filter_path("");
   for (const bool enable_decoding : {false, true}) {
     SCOPED_TRACE(enable_decoding);
@@ -367,7 +376,8 @@ TEST_F(HFModelLoaderRecVocabSetTest, InvalidConfiguredPathsReturnNoLoader) {
       SCOPED_TRACE(paths);
       std::ofstream(root_ / "tokenizer_config.json")
           << nlohmann::json{{"vocab_file", paths}};
-      EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+      EXPECT_DEATH(ModelLoader::create(root_.string()),
+                   "Failed to load rec content");
     }
   }
 }
@@ -389,9 +399,10 @@ TEST_F(HFModelLoaderRecVocabSetTest, NonOneRecModelsDoNotLoadRecDictionaries) {
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest,
-       SetWithoutDefaultDictionaryReturnsNoLoader) {
+       SetWithoutDefaultDictionaryFailsDuringConstruction) {
   const auto dictionaries = std::make_shared<RecVocabDictSet>();
-  EXPECT_EQ(ModelLoader::create(root_.string(), dictionaries), nullptr);
+  EXPECT_DEATH(ModelLoader::create(root_.string(), dictionaries),
+               "REC dictionary set must contain its default dictionary");
 }
 
 TEST(HFModelLoaderTest, Qwen35DenseBackendAwareModelTypeSelection) {

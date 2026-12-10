@@ -36,8 +36,8 @@ std::unique_ptr<ModelLoader> ModelLoader::create(
        std::filesystem::directory_iterator(model_weights_path)) {
     if (entry.path().extension() == ".safetensors" ||
         entry.path().extension() == ".bin") {
-      return HFModelLoader::create(model_weights_path,
-                                   std::move(rec_vocab_dict_set));
+      return std::make_unique<HFModelLoader>(model_weights_path,
+                                             std::move(rec_vocab_dict_set));
     }
   }
   LOG(FATAL) << "Only support HF model type currently.";

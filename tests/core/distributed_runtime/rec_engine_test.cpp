@@ -103,11 +103,14 @@ class RecEngineTest : public ::testing::Test {
       RecConfig::get_instance().constrained_decoding_filter_path();
 };
 
-TEST_F(RecEngineTest, LoaderFailureReturnsFalseWithoutDereferencingNull) {
+TEST_F(RecEngineTest, LoaderFailureTerminatesBeforeCreatingWorkers) {
   std::ofstream(root_ / "config.json") << "{";
-  ASSERT_EQ(ModelLoader::create(root_.string()), nullptr);
-  RecEngine engine(options_);
-  EXPECT_FALSE(engine.init());
+  EXPECT_DEATH(
+      {
+        RecEngine engine(options_);
+        engine.init();
+      },
+      "Failed to load model args");
 }
 
 TEST_F(RecEngineTest, StoresTheFullVocabularySetThroughTheOnlySetter) {
@@ -148,18 +151,24 @@ TEST_F(RecEngineTest, TokenizerCacheIsEmptyBeforeInitialization) {
   }
 }
 
-TEST_F(RecEngineTest, MissingDictionaryReturnsFalseBeforeCreatingWorkers) {
+TEST_F(RecEngineTest, MissingDictionaryTerminatesBeforeCreatingWorkers) {
   std::filesystem::remove(root_ / "b.bin");
-  ASSERT_EQ(ModelLoader::create(root_.string()), nullptr);
-  RecEngine engine(options_);
-  EXPECT_FALSE(engine.init());
+  EXPECT_DEATH(
+      {
+        RecEngine engine(options_);
+        engine.init();
+      },
+      "Failed to load rec content");
 }
 
-TEST_F(RecEngineTest, EmptyDictionaryPathReturnsFalseBeforeCreatingWorkers) {
+TEST_F(RecEngineTest, EmptyDictionaryPathTerminatesBeforeCreatingWorkers) {
   RecConfig::get_instance().constrained_decoding_filter_path("a.bin,,b.bin");
-  ASSERT_EQ(ModelLoader::create(root_.string()), nullptr);
-  RecEngine engine(options_);
-  EXPECT_FALSE(engine.init());
+  EXPECT_DEATH(
+      {
+        RecEngine engine(options_);
+        engine.init();
+      },
+      "Failed to load rec content");
 }
 
 TEST_F(RecEngineTest,

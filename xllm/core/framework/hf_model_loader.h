@@ -35,7 +35,7 @@ bool load_quant_cfg(const JsonReader& reader, QuantArgs& quant_args);
 
 class HFModelLoader : public ModelLoader {
  public:
-  static std::unique_ptr<HFModelLoader> create(
+  explicit HFModelLoader(
       const std::string& model_weights_path,
       std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set = nullptr);
 
@@ -55,11 +55,6 @@ class HFModelLoader : public ModelLoader {
   int64_t get_max_decoder_layer_weight_size() const override;
 
  private:
-  explicit HFModelLoader(
-      const std::string& model_weights_path,
-      std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set);
-
-  bool initialize();
   bool load_args(const std::string& model_weights_path);
   bool load_rec_vocab(const std::string& model_weights_path);
   bool load_model_args(const std::string& model_weights_path);
