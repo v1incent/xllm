@@ -75,8 +75,7 @@ class RecVocabDictSetTest : public ::testing::Test {
     return path;
   }
 
-  std::shared_ptr<const RecVocabDictSet> load(
-      const std::string& paths = "") const {
+  std::shared_ptr<const RecVocabDictSet> load(const std::string& paths) const {
     return RecVocabDictSet::load(root_.string(), paths);
   }
 
@@ -102,8 +101,8 @@ TEST_F(RecVocabDictSetTest, DefaultsFollowConfigurationOrderNotMapOrder) {
   EXPECT_EQ(dictionaries->get("unknown.bin"), nullptr);
 }
 
-TEST_F(RecVocabDictSetTest, SingleFileAndEmptyConfigurationRemainSupported) {
-  for (const std::string& paths : {"a.bin", "", " \t\n"}) {
+TEST_F(RecVocabDictSetTest, SingleFileCreatesASingleEntrySet) {
+  for (const std::string& paths : {"a.bin", " a.bin \t\n"}) {
     const auto dictionaries = load(paths);
     ASSERT_NE(dictionaries, nullptr);
     EXPECT_EQ(dictionaries->entries().size(), 1);
@@ -112,23 +111,10 @@ TEST_F(RecVocabDictSetTest, SingleFileAndEmptyConfigurationRemainSupported) {
   }
 }
 
-TEST_F(RecVocabDictSetTest, PreloadedVocabularyBecomesASingleEntrySet) {
-  const auto loaded = load("a.bin");
-  ASSERT_NE(loaded, nullptr);
-  const auto vocabulary = loaded->default_dictionary();
-  std::filesystem::remove(root_ / "a.bin");
-  const auto dictionaries = RecVocabDictSet::from_vocab_dict(vocabulary);
-  ASSERT_NE(dictionaries, nullptr);
-  EXPECT_EQ(dictionaries->entries().size(), 1);
-  EXPECT_EQ(dictionaries->default_id(), "default");
-  EXPECT_EQ(dictionaries->default_dictionary(), vocabulary);
-  EXPECT_EQ(dictionaries->get(""), vocabulary);
-  EXPECT_EQ(dictionaries->get("default"), vocabulary);
-  EXPECT_EQ(dictionaries->get("unknown.bin"), nullptr);
-}
-
-TEST_F(RecVocabDictSetTest, MissingVocabularyDoesNotCreateAnEmptySet) {
-  EXPECT_EQ(RecVocabDictSet::from_vocab_dict(nullptr), nullptr);
+TEST_F(RecVocabDictSetTest, RejectsEmptyPathLists) {
+  for (const std::string& paths : {"", " \t\n"}) {
+    EXPECT_EQ(load(paths), nullptr);
+  }
 }
 
 TEST_F(RecVocabDictSetTest, ExplicitPathsIgnoreManifestAndTokenizerBase) {
@@ -176,14 +162,12 @@ TEST_F(RecVocabDictSetTest, RejectsReservedOrUnrepresentableDictionaryIds) {
   EXPECT_EQ(load(filename), nullptr);
 }
 
-TEST_F(RecVocabDictSetTest, FallbackVocabFileIsNotParsedAsAList) {
-  write_dictionary("a.bin,b.bin", {{400, {5, 6, 7}}});
-  std::ofstream(root_ / "tokenizer_config.json")
-      << R"({"vocab_file":"a.bin,b.bin"})";
-  const auto dictionaries = load();
+TEST_F(RecVocabDictSetTest, LoadsPathsWithoutTokenizerConfiguration) {
+  std::filesystem::remove(root_ / "tokenizer_config.json");
+  const auto dictionaries = load("a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
-  EXPECT_EQ(dictionaries->entries().size(), 1);
-  EXPECT_EQ(dictionaries->default_id(), "a.bin,b.bin");
+  EXPECT_EQ(dictionaries->entries().size(), 2);
+  EXPECT_EQ(dictionaries->default_id(), "a.bin");
 }
 
 TEST_F(RecVocabDictSetTest, KeepsItemAndSidMappingsIndependent) {

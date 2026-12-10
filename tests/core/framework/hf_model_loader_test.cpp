@@ -21,6 +21,7 @@ limitations under the License.
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -163,20 +164,18 @@ TEST_F(HFModelLoaderRecVocabSetTest, ReusesTheFullSetWithoutReloadingFiles) {
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest,
-       ReusesWrappedSingleVocabularyWithoutReloadingFiles) {
+       ReusesSingleEntrySetWithoutReloadingFiles) {
   const auto dictionaries = RecVocabDictSet::load(root_.string(), "a.bin");
   ASSERT_NE(dictionaries, nullptr);
   const auto vocabulary = dictionaries->default_dictionary();
-  const auto single_dictionary_set =
-      RecVocabDictSet::from_vocab_dict(vocabulary);
-  ASSERT_NE(single_dictionary_set, nullptr);
   std::filesystem::remove(root_ / "a.bin");
-  auto loader = ModelLoader::create(root_.string(), single_dictionary_set);
+  auto loader = ModelLoader::create(root_.string(), dictionaries);
   ASSERT_NE(loader, nullptr);
-  ASSERT_EQ(loader->rec_vocab_dict_set(), single_dictionary_set);
+  ASSERT_EQ(loader->rec_vocab_dict_set(), dictionaries);
   EXPECT_EQ(loader->rec_vocab_dict_set()->entries().size(), 1);
-  EXPECT_EQ(loader->rec_vocab_dict_set()->default_id(), "default");
+  EXPECT_EQ(loader->rec_vocab_dict_set()->default_id(), "a.bin");
   EXPECT_EQ(loader->rec_vocab_dict_set()->default_dictionary(), vocabulary);
+  EXPECT_EQ(loader->rec_vocab_dict_set()->get("default"), vocabulary);
   EXPECT_EQ(loader->rec_vocab_dict(), vocabulary);
   auto tokenizer =
       TokenizerFactory::create_tokenizer(root_.string(),
@@ -231,16 +230,50 @@ TEST_F(HFModelLoaderRecVocabSetTest, SetDeterminesTheDefaultVocabulary) {
   EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->get("b.bin"));
 }
 
-TEST_F(HFModelLoaderRecVocabSetTest, LoadsSingleAndMultipleFilesThroughSets) {
-  for (const std::string& paths : {"a.bin", "b.bin,a.bin"}) {
-    RecConfig::get_instance().constrained_decoding_filter_path(paths);
-    auto loader = ModelLoader::create(root_.string());
-    ASSERT_NE(loader, nullptr);
-    const auto dictionaries = loader->rec_vocab_dict_set();
-    ASSERT_NE(dictionaries, nullptr);
-    EXPECT_EQ(dictionaries->entries().size(), paths == "a.bin" ? 1 : 2);
-    EXPECT_EQ(dictionaries->default_id(), paths == "a.bin" ? "a.bin" : "b.bin");
-    EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->default_dictionary());
+TEST_F(HFModelLoaderRecVocabSetTest,
+       ExplicitPathsTakePrecedenceAndSupportSingleAndMultipleFiles) {
+  std::ofstream(root_ / "tokenizer_config.json")
+      << R"({"vocab_file":"missing.bin"})";
+  for (const bool enable_decoding : {false, true}) {
+    SCOPED_TRACE(enable_decoding);
+    RecConfig::get_instance().enable_constrained_decoding(enable_decoding);
+    for (const std::string& paths : {"a.bin", " b.bin, a.bin "}) {
+      SCOPED_TRACE(paths);
+      RecConfig::get_instance().constrained_decoding_filter_path(paths);
+      auto loader = ModelLoader::create(root_.string());
+      ASSERT_NE(loader, nullptr);
+      const auto dictionaries = loader->rec_vocab_dict_set();
+      ASSERT_NE(dictionaries, nullptr);
+      EXPECT_EQ(dictionaries->entries().size(), paths == "a.bin" ? 1 : 2);
+      EXPECT_EQ(dictionaries->default_id(),
+                paths == "a.bin" ? "a.bin" : "b.bin");
+      EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->default_dictionary());
+    }
+  }
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       TokenizerConfigurationSupportsSingleAndMultipleFiles) {
+  for (const bool enable_decoding : {false, true}) {
+    SCOPED_TRACE(enable_decoding);
+    RecConfig::get_instance().enable_constrained_decoding(enable_decoding);
+    for (const std::string& filter_paths : {"", " \t\n"}) {
+      SCOPED_TRACE(filter_paths);
+      RecConfig::get_instance().constrained_decoding_filter_path(filter_paths);
+      for (const std::string& paths : {"a.bin", " b.bin, a.bin "}) {
+        SCOPED_TRACE(paths);
+        std::ofstream(root_ / "tokenizer_config.json")
+            << nlohmann::json{{"vocab_file", paths}};
+        auto loader = ModelLoader::create(root_.string());
+        ASSERT_NE(loader, nullptr);
+        const auto dictionaries = loader->rec_vocab_dict_set();
+        ASSERT_NE(dictionaries, nullptr);
+        EXPECT_EQ(dictionaries->entries().size(), paths == "a.bin" ? 1 : 2);
+        EXPECT_EQ(dictionaries->default_id(),
+                  paths == "a.bin" ? "a.bin" : "b.bin");
+        EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->default_dictionary());
+      }
+    }
   }
 }
 
@@ -253,6 +286,8 @@ TEST_F(HFModelLoaderRecVocabSetTest,
   const auto dictionaries = loader->rec_vocab_dict_set();
   ASSERT_NE(dictionaries, nullptr);
   EXPECT_EQ(dictionaries->entries().size(), 1);
+  EXPECT_EQ(dictionaries->default_id(), "a.bin");
+  EXPECT_EQ(dictionaries->get("default"), dictionaries->get("a.bin"));
   EXPECT_EQ(loader->rec_vocab_dict(), dictionaries->default_dictionary());
 }
 
@@ -282,25 +317,75 @@ TEST_F(HFModelLoaderRecVocabSetTest, MissingDictionaryReturnsNoLoader) {
   EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
 }
 
-TEST_F(HFModelLoaderRecVocabSetTest, InvalidDictionaryTokensReturnNoLoader) {
-  write_dictionary("a.bin", {1, 2, 16});
+TEST_F(HFModelLoaderRecVocabSetTest,
+       NoVocabularyWithConstraintsReturnsNoLoader) {
+  RecConfig::get_instance().constrained_decoding_filter_path("");
+  std::ofstream(root_ / "tokenizer_config.json") << "{}";
   EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest,
-       MultipleDictionariesWithoutConstraintsReturnNoLoader) {
+       EmptyVocabularyConfigurationFollowsTheDecodingSetting) {
+  RecConfig::get_instance().constrained_decoding_filter_path(" \t\n");
+  std::ofstream(root_ / "tokenizer_config.json")
+      << nlohmann::json{{"vocab_file", " \t\n"}};
+  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
   RecConfig::get_instance().enable_constrained_decoding(false);
-  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+  auto loader = ModelLoader::create(root_.string());
+  ASSERT_NE(loader, nullptr);
+  EXPECT_EQ(loader->rec_vocab_dict_set(), nullptr);
+  EXPECT_EQ(loader->rec_vocab_dict(), nullptr);
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest,
-       MultipleDictionariesForNonOneRecModelReturnNoLoader) {
+       InvalidExplicitPathsDoNotFallbackToTokenizerConfiguration) {
+  for (const bool enable_decoding : {false, true}) {
+    SCOPED_TRACE(enable_decoding);
+    RecConfig::get_instance().enable_constrained_decoding(enable_decoding);
+    for (const std::string& paths : {"missing.bin",
+                                     "a.bin,missing.bin",
+                                     "a.bin,",
+                                     ",a.bin",
+                                     "a.bin,,b.bin"}) {
+      SCOPED_TRACE(paths);
+      RecConfig::get_instance().constrained_decoding_filter_path(paths);
+      EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+    }
+  }
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, InvalidConfiguredPathsReturnNoLoader) {
+  RecConfig::get_instance().constrained_decoding_filter_path("");
+  for (const bool enable_decoding : {false, true}) {
+    SCOPED_TRACE(enable_decoding);
+    RecConfig::get_instance().enable_constrained_decoding(enable_decoding);
+    for (const std::string& paths : {"missing.bin",
+                                     "a.bin,missing.bin",
+                                     "a.bin,",
+                                     ",a.bin",
+                                     "a.bin,,b.bin"}) {
+      SCOPED_TRACE(paths);
+      std::ofstream(root_ / "tokenizer_config.json")
+          << nlohmann::json{{"vocab_file", paths}};
+      EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+    }
+  }
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest, NonOneRecModelsDoNotLoadRecDictionaries) {
   std::ofstream(root_ / "config.json")
       << R"({"model_type":"qwen2","vocab_size":16,"torch_dtype":"float32"})";
-  RecConfig::get_instance().constrained_decoding_filter_path("a.bin");
-  ASSERT_NE(ModelLoader::create(root_.string()), nullptr);
-  RecConfig::get_instance().constrained_decoding_filter_path("a.bin,b.bin");
-  EXPECT_EQ(ModelLoader::create(root_.string()), nullptr);
+  std::ofstream(root_ / "tokenizer_config.json")
+      << R"({"vocab_file":"a.bin,b.bin"})";
+  for (const std::string& paths :
+       {"a.bin", "a.bin,b.bin", "missing.bin,other.bin"}) {
+    SCOPED_TRACE(paths);
+    RecConfig::get_instance().constrained_decoding_filter_path(paths);
+    auto loader = ModelLoader::create(root_.string());
+    ASSERT_NE(loader, nullptr);
+    EXPECT_EQ(loader->rec_vocab_dict_set(), nullptr);
+    EXPECT_EQ(loader->rec_vocab_dict(), nullptr);
+  }
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest,

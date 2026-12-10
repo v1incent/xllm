@@ -5,46 +5,24 @@
 
 #include <exception>
 #include <filesystem>
-#include <fstream>
-#include <nlohmann/json.hpp>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace xllm {
 
-std::shared_ptr<const RecVocabDictSet> RecVocabDictSet::from_vocab_dict(
-    std::shared_ptr<const RecVocabDict> vocab_dict) {
-  if (vocab_dict == nullptr) {
-    return nullptr;
-  }
-  auto dictionaries = std::make_shared<RecVocabDictSet>();
-  dictionaries->default_id_ = "default";
-  dictionaries->entries_.emplace(dictionaries->default_id_,
-                                 std::move(vocab_dict));
-  return dictionaries;
-}
-
 std::shared_ptr<const RecVocabDictSet> RecVocabDictSet::load(
     const std::string& model_path,
-    const std::string& filter_paths) {
+    const std::string& vocab_files) {
   try {
     const std::filesystem::path root(model_path);
-    std::string paths = filter_paths;
+    std::string paths = vocab_files;
     absl::StripAsciiWhitespace(&paths);
-    std::vector<std::string> files;
-    if (!paths.empty()) {
-      files = absl::StrSplit(paths, ',');
-    } else {
-      nlohmann::json tokenizer_config;
-      std::ifstream tokenizer_input(root / "tokenizer_config.json");
-      tokenizer_input >> tokenizer_config;
-      files.emplace_back(tokenizer_config.value("vocab_file", std::string()));
-    }
-    if (files.empty()) {
+    if (paths.empty()) {
       LOG(ERROR) << "Empty REC dictionary path list: " << model_path;
       return nullptr;
     }
+    std::vector<std::string> files = absl::StrSplit(paths, ',');
 
     auto dictionaries = std::make_shared<RecVocabDictSet>();
     std::unordered_set<std::filesystem::path> unique_files;
