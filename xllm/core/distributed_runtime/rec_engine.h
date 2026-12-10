@@ -39,7 +39,6 @@ limitations under the License.
 namespace xllm {
 
 class KVCacheShape;
-class RecVocabDict;
 class RecDictionarySet;
 
 class RecEngine : public Engine {
@@ -55,12 +54,11 @@ class RecEngine : public Engine {
 
   bool init() override;
 
-  void set_rec_vocab_dict(std::shared_ptr<const RecVocabDict> rec_vocab_dict);
   void set_rec_vocab_dict_set(
       std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set);
 
-  const std::shared_ptr<const RecVocabDict>& rec_vocab_dict() const {
-    return rec_vocab_dict_;
+  const std::shared_ptr<const RecDictionarySet>& rec_vocab_dict_set() const {
+    return rec_vocab_dict_set_;
   }
 
   void update_last_step_result(std::vector<Batch>& batch) override;
@@ -209,7 +207,6 @@ class RecEngine : public Engine {
                      std::unique_ptr<OneRecBatchInputBuilderCache>>
       input_caches_;
   runtime::Options options_;
-  std::shared_ptr<const RecVocabDict> rec_vocab_dict_;
   std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set_;
   torch::ScalarType dtype_;
   QuantArgs quant_args_;

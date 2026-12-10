@@ -17,10 +17,10 @@ limitations under the License.
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <thread>
 
-#include "core/framework/state_dict/rec_vocab_dict.h"
 #include "framework/chat_template/jinja_chat_template.h"
 #include "framework/model/model_args.h"
 #include "framework/request/rec_type.h"
@@ -33,11 +33,13 @@ limitations under the License.
 
 namespace xllm {
 
+class RecDictionarySet;
+
 class RecMaster : public Master {
  public:
   explicit RecMaster(
       const Options& options,
-      std::shared_ptr<const RecVocabDict> rec_vocab_dict = nullptr);
+      std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set = nullptr);
   ~RecMaster();
 
   // handle a request, the engine will execute the request asynchronously

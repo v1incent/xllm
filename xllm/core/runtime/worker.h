@@ -44,7 +44,6 @@ class Worker {
 
   ~Worker();
 
-  void set_rec_vocab_dict(std::shared_ptr<const RecVocabDict> rec_vocab_dict);
   void set_rec_vocab_dict_set(
       std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set);
 

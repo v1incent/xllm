@@ -77,7 +77,6 @@ limitations under the License.
 #include "platform/cuda_profiler.h"
 #endif
 #include "core/distributed_runtime/master.h"
-#include "core/framework/state_dict/rec_dictionary_set.h"
 #include "core/runtime/decode_graph_bucket.h"
 #include "core/runtime/worker_rendezvous.h"
 #include "framework/kv_cache/kv_cache.h"
@@ -1719,20 +1718,10 @@ folly::SemiFuture<folly::Unit> WorkerImpl::process_group_test_async() {
   return future;
 }
 
-void WorkerImpl::set_rec_vocab_dict(
-    std::shared_ptr<const RecVocabDict> rec_vocab_dict) {
-  CHECK(model_ == nullptr);
-  rec_vocab_dict_set_ = RecDictionarySet::from_vocab_dict(rec_vocab_dict);
-  rec_vocab_dict_ = std::move(rec_vocab_dict);
-}
-
 void WorkerImpl::set_rec_vocab_dict_set(
     std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
   CHECK(model_ == nullptr);
   rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
-  rec_vocab_dict_ = rec_vocab_dict_set_ != nullptr
-                        ? rec_vocab_dict_set_->default_dictionary()
-                        : nullptr;
 }
 
 folly::SemiFuture<bool> WorkerImpl::init_model_async(
@@ -2002,7 +1991,11 @@ bool WorkerImpl::init_model(const std::string& model_weights_path,
 
   auto model_loader =
       ModelLoader::create(model_weights_path, rec_vocab_dict_set_);
-  rec_vocab_dict_ = model_loader->rec_vocab_dict();
+  if (model_loader == nullptr) {
+    LOG(ERROR) << "Failed to create model loader for path: "
+               << model_weights_path;
+    return false;
+  }
   rec_vocab_dict_set_ = model_loader->rec_vocab_dict_set();
   model_weights_path_ = std::move(model_weights_path);
 

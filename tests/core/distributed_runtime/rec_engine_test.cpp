@@ -21,7 +21,9 @@ limitations under the License.
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <type_traits>
 
+#include "core/distributed_runtime/rec_master.h"
 #include "core/framework/config/model_config.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/model_loader.h"
@@ -29,6 +31,13 @@ limitations under the License.
 
 namespace xllm {
 namespace {
+
+static_assert(std::is_constructible_v<RecMaster,
+                                      const Options&,
+                                      std::shared_ptr<const RecDictionarySet>>);
+static_assert(!std::is_constructible_v<RecMaster,
+                                       const Options&,
+                                       std::shared_ptr<const RecVocabDict>>);
 
 class RecEngineTest : public ::testing::Test {
  protected:
@@ -99,6 +108,32 @@ TEST_F(RecEngineTest, LoaderFailureReturnsFalseWithoutDereferencingNull) {
   ASSERT_EQ(ModelLoader::create(root_.string()), nullptr);
   RecEngine engine(options_);
   EXPECT_FALSE(engine.init());
+}
+
+TEST_F(RecEngineTest, StoresTheFullVocabularySetThroughTheOnlySetter) {
+  const auto dictionaries =
+      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  RecEngine engine(options_);
+  engine.set_rec_vocab_dict_set(dictionaries);
+  ASSERT_EQ(engine.rec_vocab_dict_set(), dictionaries);
+  EXPECT_EQ(engine.rec_vocab_dict_set()->default_id(), "b.bin");
+  EXPECT_EQ(engine.rec_vocab_dict_set()->default_dictionary(),
+            dictionaries->get("b.bin"));
+  engine.set_rec_vocab_dict_set(nullptr);
+  EXPECT_EQ(engine.rec_vocab_dict_set(), nullptr);
+  EXPECT_NE(dictionaries->default_dictionary(), nullptr);
+}
+
+TEST_F(RecEngineTest, StoresSingleVocabularyAsAOneEntrySet) {
+  const auto dictionaries = RecDictionarySet::load(root_.string(), "a.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  RecEngine engine(options_);
+  engine.set_rec_vocab_dict_set(dictionaries);
+  ASSERT_EQ(engine.rec_vocab_dict_set(), dictionaries);
+  EXPECT_EQ(engine.rec_vocab_dict_set()->entries().size(), 1);
+  EXPECT_EQ(engine.rec_vocab_dict_set()->get("default"),
+            dictionaries->default_dictionary());
 }
 
 TEST_F(RecEngineTest, MissingDictionaryReturnsFalseBeforeCreatingWorkers) {

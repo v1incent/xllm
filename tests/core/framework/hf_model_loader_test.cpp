@@ -23,11 +23,13 @@ limitations under the License.
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "core/framework/config/model_config.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/model/rec_causal_lm.h"
 #include "core/framework/state_dict/rec_dictionary_set.h"
+#include "core/framework/tokenizer/tokenizer_factory.h"
 #include "core/platform/device.h"
 #include "core/platform/platform.h"
 #include "core/util/model_config_utils.h"
@@ -176,6 +178,49 @@ TEST_F(HFModelLoaderRecVocabSetTest,
   EXPECT_EQ(loader->rec_vocab_dict_set()->default_id(), "default");
   EXPECT_EQ(loader->rec_vocab_dict_set()->default_dictionary(), vocabulary);
   EXPECT_EQ(loader->rec_vocab_dict(), vocabulary);
+  auto tokenizer =
+      TokenizerFactory::create_tokenizer(root_.string(),
+                                         loader->tokenizer_args(),
+                                         /*proxy=*/false,
+                                         loader->rec_vocab_dict_set());
+  auto* rec_tokenizer = dynamic_cast<RecTokenizer*>(tokenizer.get());
+  ASSERT_NE(rec_tokenizer, nullptr);
+  EXPECT_EQ(rec_tokenizer->dictionary_id(), "default");
+  std::vector<int32_t> tokens;
+  ASSERT_TRUE(rec_tokenizer->encode(/*item_id=*/100, &tokens));
+  EXPECT_EQ(tokens, (std::vector<int32_t>{1, 2, 3}));
+}
+
+TEST_F(HFModelLoaderRecVocabSetTest,
+       TokenizerFactoryUsesTheSetDefaultAndKeepsRequestSelectionsIsolated) {
+  const auto dictionaries =
+      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  std::filesystem::remove(root_ / "a.bin");
+  std::filesystem::remove(root_ / "b.bin");
+  auto loader = ModelLoader::create(root_.string(), dictionaries);
+  ASSERT_NE(loader, nullptr);
+  auto tokenizer =
+      TokenizerFactory::create_tokenizer(root_.string(),
+                                         loader->tokenizer_args(),
+                                         /*proxy=*/false,
+                                         loader->rec_vocab_dict_set());
+  auto* rec_tokenizer = dynamic_cast<RecTokenizer*>(tokenizer.get());
+  ASSERT_NE(rec_tokenizer, nullptr);
+  EXPECT_EQ(rec_tokenizer->dictionary_id(), "b.bin");
+  std::vector<int32_t> tokens;
+  ASSERT_TRUE(rec_tokenizer->encode(/*item_id=*/100, &tokens));
+  EXPECT_EQ(tokens, (std::vector<int32_t>{7, 8, 9}));
+
+  auto selected_tokenizer = rec_tokenizer->with_dictionary("a.bin");
+  ASSERT_NE(selected_tokenizer, nullptr);
+  EXPECT_EQ(selected_tokenizer->dictionary_id(), "a.bin");
+  tokens.clear();
+  ASSERT_TRUE(selected_tokenizer->encode(/*item_id=*/100, &tokens));
+  EXPECT_EQ(tokens, (std::vector<int32_t>{1, 2, 3}));
+  tokens.clear();
+  ASSERT_TRUE(rec_tokenizer->encode(/*item_id=*/100, &tokens));
+  EXPECT_EQ(tokens, (std::vector<int32_t>{7, 8, 9}));
 }
 
 TEST_F(HFModelLoaderRecVocabSetTest, SetDeterminesTheDefaultVocabulary) {

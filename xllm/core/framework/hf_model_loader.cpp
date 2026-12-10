@@ -491,12 +491,10 @@ HFModelLoader::HFModelLoader(
 
 bool HFModelLoader::initialize() {
   const std::string& model_weights_path = model_weights_path_;
-  if (rec_vocab_dict_set_ != nullptr) {
-    rec_vocab_dict_ = rec_vocab_dict_set_->default_dictionary();
-    if (rec_vocab_dict_ == nullptr) {
-      LOG(ERROR) << "REC dictionary set must contain its default dictionary";
-      return false;
-    }
+  if (rec_vocab_dict_set_ != nullptr &&
+      rec_vocab_dict_set_->default_dictionary() == nullptr) {
+    LOG(ERROR) << "REC dictionary set must contain its default dictionary";
+    return false;
   }
   if (!load_args(model_weights_path)) {
     LOG(ERROR) << "Failed to load model args from " << model_weights_path;
@@ -535,11 +533,16 @@ bool HFModelLoader::initialize() {
   return true;
 }
 
+std::shared_ptr<const RecVocabDict> HFModelLoader::rec_vocab_dict() const {
+  return rec_vocab_dict_set_ != nullptr
+             ? rec_vocab_dict_set_->default_dictionary()
+             : nullptr;
+}
+
 std::unique_ptr<Tokenizer> HFModelLoader::tokenizer() const {
   return TokenizerFactory::create_tokenizer(model_weights_path_,
                                             tokenizer_args_,
-                                            true,
-                                            rec_vocab_dict_,
+                                            /*proxy=*/true,
                                             rec_vocab_dict_set_);
 }
 
@@ -781,7 +784,6 @@ bool HFModelLoader::load_rec_vocab(const std::string& model_weights_path) {
     if (rec_vocab_dict_set_ == nullptr) {
       return false;
     }
-    rec_vocab_dict_ = rec_vocab_dict_set_->default_dictionary();
     return true;
   }
 
@@ -810,7 +812,6 @@ bool HFModelLoader::load_rec_vocab(const std::string& model_weights_path) {
     }
     rec_vocab_dict_set_ =
         RecDictionarySet::from_vocab_dict(std::move(dictionary));
-    rec_vocab_dict_ = rec_vocab_dict_set_->default_dictionary();
     return true;
   }
 

@@ -39,9 +39,7 @@ class HFModelLoader : public ModelLoader {
       const std::string& model_weights_path,
       std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set = nullptr);
 
-  std::shared_ptr<const RecVocabDict> rec_vocab_dict() const override {
-    return rec_vocab_dict_;
-  }
+  std::shared_ptr<const RecVocabDict> rec_vocab_dict() const override;
   std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set() const override {
     return rec_vocab_dict_set_;
   }
@@ -73,7 +71,6 @@ class HFModelLoader : public ModelLoader {
     return model_weights_path_;
   }
   std::string model_weights_path_;
-  std::shared_ptr<const RecVocabDict> rec_vocab_dict_;
   std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set_;
 
   // sorted model weights files

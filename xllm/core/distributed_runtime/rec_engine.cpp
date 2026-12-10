@@ -78,20 +78,10 @@ OneRecBatchInputBuilderCache* RecEngine::input_builder_cache() {
   return cache.get();
 }
 
-void RecEngine::set_rec_vocab_dict(
-    std::shared_ptr<const RecVocabDict> rec_vocab_dict) {
-  CHECK(tokenizer_ == nullptr);
-  rec_vocab_dict_set_ = RecDictionarySet::from_vocab_dict(rec_vocab_dict);
-  rec_vocab_dict_ = std::move(rec_vocab_dict);
-}
-
 void RecEngine::set_rec_vocab_dict_set(
     std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
   CHECK(tokenizer_ == nullptr);
   rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
-  rec_vocab_dict_ = rec_vocab_dict_set_ != nullptr
-                        ? rec_vocab_dict_set_->default_dictionary()
-                        : nullptr;
 }
 
 bool RecEngine::init() {
@@ -117,7 +107,6 @@ bool RecEngine::init_model() {
     LOG(ERROR) << "Failed to create model loader for path: " << model_path;
     return false;
   }
-  rec_vocab_dict_ = model_loader->rec_vocab_dict();
   rec_vocab_dict_set_ = model_loader->rec_vocab_dict_set();
 
   args_ = model_loader->model_args();

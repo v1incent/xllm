@@ -15,17 +15,12 @@ limitations under the License.
 
 #include "tokenizer_factory.h"
 
-#include <filesystem>
-
-#include "core/framework/state_dict/rec_dictionary_set.h"
-
 namespace xllm {
 
 std::unique_ptr<Tokenizer> TokenizerFactory::create_tokenizer(
     const std::string& model_weights_path,
     TokenizerArgs tokenizer_args,
     bool proxy,
-    std::shared_ptr<const RecVocabDict> rec_vocab_dict,
     std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
   std::unique_ptr<Tokenizer> tokenizer;
   if (tokenizer_args.tokenizer_type() == "rwkv") {
@@ -47,7 +42,7 @@ std::unique_ptr<Tokenizer> TokenizerFactory::create_tokenizer(
     LOG(INFO) << "Create rec tokenizer.";
     tokenizer = std::make_unique<RecTokenizer>(model_weights_path,
                                                tokenizer_args,
-                                               std::move(rec_vocab_dict),
+                                               /*vocab_dict=*/nullptr,
                                                std::move(rec_vocab_dict_set));
   } else {
     // 4. create sentencepiece tokenizer
