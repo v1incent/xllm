@@ -1028,8 +1028,9 @@ std::shared_ptr<Request> RecMaster::build_request_common(
   if (rec_type_ == RecType::kOneRec &&
       (RecConfig::get_instance().enable_constrained_decoding() ||
        !sp.dict_id.empty())) {
-    const auto& dict_set = engine_->rec_vocab_dict_set();
-    auto rec_tokenizer = engine_->rec_tokenizer(sp.dict_id);
+    const auto* rec_engine = static_cast<RecEngine*>(engine_.get());
+    const auto& dict_set = rec_engine->rec_vocab_dict_set();
+    auto rec_tokenizer = rec_engine->rec_tokenizer(sp.dict_id);
     if (rec_tokenizer == nullptr) {
       CALLBACK_WITH_ERROR(
           StatusCode::INVALID_ARGUMENT,
