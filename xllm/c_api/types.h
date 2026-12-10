@@ -230,12 +230,14 @@ typedef struct XLLM_CAPI_EXPORT XLLM_InitOptions {
   double onerec_multistream_core_ratio;
 
   /**
-   * Comma-separated constrained-decoding dictionary paths. Relative paths
-   * are resolved against the model weights directory; absolute paths are
-   * used directly. File basenames, including extensions, are dictionary IDs.
-   * The first path is the default dictionary. Empty string falls back to
-   * the single `vocab_file` in tokenizer_config.json.
-   * Callers must be rebuilt with the matching header and shared library.
+   * Relative filename of the constrained decoding filter file (e.g.
+   * `beam_search_filter.bin`), resolved against the model weights directory
+   * with the same semantics as `vocab_file` in tokenizer_config.json. When
+   * non-empty, this value takes priority over `vocab_file` in
+   * tokenizer_config.json. Empty string = fall back to tokenizer_config.json.
+   * Both this field and `vocab_file` support comma-separated filenames
+   * (e.g. `a.bin,b.bin`). Each relative path is resolved against the model
+   * weights directory; the first file is the default dictionary.
    */
   char constrained_decoding_filter_path
       [XLLM_CONSTRAINED_DECODING_FILTER_PATH_MAX_LEN];
