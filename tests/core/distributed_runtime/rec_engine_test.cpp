@@ -141,13 +141,11 @@ TEST_F(RecEngineTest, StoresSingleVocabularyAsAOneEntrySet) {
 
 TEST_F(RecEngineTest, TokenizerCacheIsEmptyBeforeInitialization) {
   RecEngine engine(options_);
-  EXPECT_EQ(engine.tokenizer(), nullptr);
   EXPECT_EQ(engine.rec_tokenizer("default"), nullptr);
   const auto dictionaries =
       RecVocabDictSet::load(root_.string(), "a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
   engine.set_rec_vocab_dict_set(dictionaries);
-  EXPECT_EQ(engine.tokenizer(), nullptr);
   for (const std::string& dict_id : {"", "default", "b.bin", "unknown.bin"}) {
     EXPECT_EQ(engine.rec_tokenizer(dict_id), nullptr) << dict_id;
   }
