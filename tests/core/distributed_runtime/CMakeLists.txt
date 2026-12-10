@@ -24,5 +24,6 @@ cc_test(
     :xllm_server
     GTest::gtest_main
 )
+# Use archive paths to avoid CMake dependency cycles in the rescan group.
 target_link_libraries(rec_engine_test PRIVATE
-  "$<LINK_GROUP:RESCAN,xtensor,xllm_server>")
+  "$<LINK_GROUP:RESCAN,xtensor,xllm_server,$<TARGET_FILE:batch>,$<TARGET_FILE:request>>")
