@@ -210,8 +210,9 @@ bool RecVocabDict::initialize(const std::string& vocab_file,
   }
 
   initialized_ = true;
-  LOG(INFO) << "Total line size:" << estimated_lines
-            << ",parse tokens to item id map size: "
+  LOG(INFO) << "Vocab_file:" << vocab_file
+            << ", total line size:" << estimated_lines
+            << ", parse tokens to item id map size: "
             << tokens_to_item_infos_map_.size()
             << ", parse item to tokens map size:" << item_to_tokens_map_.size()
             << ", parse prefix tokens to next tokens map size:"
