@@ -11,12 +11,12 @@ cc_library(
     state_dict.h
     utils.h
     rec_vocab_dict.h
-    rec_dictionary_set.h
+    rec_vocab_dict_set.h
   SRCS
     state_dict.cpp
     utils.cpp
     rec_vocab_dict.cpp
-    rec_dictionary_set.cpp
+    rec_vocab_dict_set.cpp
   DEPS
     rust_safetensors
     torch

@@ -33,13 +33,13 @@ limitations under the License.
 
 namespace xllm {
 
-class RecDictionarySet;
+class RecVocabDictSet;
 
 class RecMaster : public Master {
  public:
   explicit RecMaster(
       const Options& options,
-      std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set = nullptr);
+      std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set = nullptr);
   ~RecMaster();
 
   // handle a request, the engine will execute the request asynchronously

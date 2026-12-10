@@ -36,7 +36,7 @@ namespace xllm {
 
 class RecSampler;
 class RecConstrainedDecoding;
-class RecDictionarySet;
+class RecVocabDictSet;
 struct RecConstraintTables;
 
 class RecWorkerImpl : public LLMWorkerImpl {

@@ -31,7 +31,7 @@ namespace xllm {
 
 std::unique_ptr<ModelLoader> ModelLoader::create(
     const std::string& model_weights_path,
-    std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
   for (const auto& entry :
        std::filesystem::directory_iterator(model_weights_path)) {
     if (entry.path().extension() == ".safetensors" ||

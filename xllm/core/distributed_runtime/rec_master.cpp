@@ -723,7 +723,7 @@ std::unique_ptr<RecMaster::RecMasterPipeline> RecMaster::create_pipeline(
 }
 
 RecMaster::RecMaster(const Options& options,
-                     std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set)
+                     std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set)
     : Master(options, EngineType::REC) {
   static_cast<RecEngine*>(engine_.get())
       ->set_rec_vocab_dict_set(std::move(rec_vocab_dict_set));

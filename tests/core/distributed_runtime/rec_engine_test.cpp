@@ -27,14 +27,14 @@ limitations under the License.
 #include "core/framework/config/model_config.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/model_loader.h"
-#include "core/framework/state_dict/rec_dictionary_set.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 
 namespace xllm {
 namespace {
 
 static_assert(std::is_constructible_v<RecMaster,
                                       const Options&,
-                                      std::shared_ptr<const RecDictionarySet>>);
+                                      std::shared_ptr<const RecVocabDictSet>>);
 static_assert(!std::is_constructible_v<RecMaster,
                                        const Options&,
                                        std::shared_ptr<const RecVocabDict>>);
@@ -112,7 +112,7 @@ TEST_F(RecEngineTest, LoaderFailureReturnsFalseWithoutDereferencingNull) {
 
 TEST_F(RecEngineTest, StoresTheFullVocabularySetThroughTheOnlySetter) {
   const auto dictionaries =
-      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+      RecVocabDictSet::load(root_.string(), "b.bin,a.bin");
   ASSERT_NE(dictionaries, nullptr);
   RecEngine engine(options_);
   engine.set_rec_vocab_dict_set(dictionaries);
@@ -126,7 +126,7 @@ TEST_F(RecEngineTest, StoresTheFullVocabularySetThroughTheOnlySetter) {
 }
 
 TEST_F(RecEngineTest, StoresSingleVocabularyAsAOneEntrySet) {
-  const auto dictionaries = RecDictionarySet::load(root_.string(), "a.bin");
+  const auto dictionaries = RecVocabDictSet::load(root_.string(), "a.bin");
   ASSERT_NE(dictionaries, nullptr);
   RecEngine engine(options_);
   engine.set_rec_vocab_dict_set(dictionaries);
@@ -176,7 +176,7 @@ TEST_F(RecEngineTest,
 
 TEST_F(RecEngineTest, RejectsInjectedMultiDictionarySetWithoutConstraints) {
   const auto dictionaries =
-      RecDictionarySet::load(root_.string(), "a.bin,b.bin");
+      RecVocabDictSet::load(root_.string(), "a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
   std::filesystem::remove(root_ / "a.bin");
   std::filesystem::remove(root_ / "b.bin");
@@ -191,7 +191,7 @@ TEST_F(RecEngineTest, RejectsInjectedMultiDictionarySetWithoutConstraints) {
 
 TEST_F(RecEngineTest, RejectsInjectedMultiDictionarySetForNonOneRecModel) {
   const auto dictionaries =
-      RecDictionarySet::load(root_.string(), "a.bin,b.bin");
+      RecVocabDictSet::load(root_.string(), "a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
   std::ofstream(root_ / "config.json")
       << R"({"model_type":"qwen2","vocab_size":16,"torch_dtype":"float32"})";

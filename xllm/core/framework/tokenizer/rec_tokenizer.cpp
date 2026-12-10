@@ -17,15 +17,15 @@ limitations under the License.
 #include "core/framework/tokenizer/rec_tokenizer.h"
 
 #include "core/framework/config/rec_config.h"
-#include "core/framework/state_dict/rec_dictionary_set.h"
 #include "core/framework/state_dict/rec_vocab_dict.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 
 namespace xllm {
 RecTokenizer::RecTokenizer(
     const std::string_view& dir_path,
     const TokenizerArgs& args,
     std::shared_ptr<const RecVocabDict> vocab_dict,
-    std::shared_ptr<const RecDictionarySet> dictionary_set)
+    std::shared_ptr<const RecVocabDictSet> dictionary_set)
     : args_(args),
       dir_path_(dir_path),
       dictionary_set_(std::move(dictionary_set)) {

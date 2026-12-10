@@ -28,7 +28,7 @@ limitations under the License.
 #include "core/framework/config/model_config.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/model/rec_causal_lm.h"
-#include "core/framework/state_dict/rec_dictionary_set.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 #include "core/framework/tokenizer/tokenizer_factory.h"
 #include "core/platform/device.h"
 #include "core/platform/platform.h"
@@ -151,7 +151,7 @@ class HFModelLoaderRecVocabSetTest : public ::testing::Test {
 
 TEST_F(HFModelLoaderRecVocabSetTest, ReusesTheFullSetWithoutReloadingFiles) {
   const auto dictionaries =
-      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+      RecVocabDictSet::load(root_.string(), "b.bin,a.bin");
   ASSERT_NE(dictionaries, nullptr);
   std::filesystem::remove(root_ / "a.bin");
   std::filesystem::remove(root_ / "b.bin");
@@ -164,11 +164,11 @@ TEST_F(HFModelLoaderRecVocabSetTest, ReusesTheFullSetWithoutReloadingFiles) {
 
 TEST_F(HFModelLoaderRecVocabSetTest,
        ReusesWrappedSingleVocabularyWithoutReloadingFiles) {
-  const auto dictionaries = RecDictionarySet::load(root_.string(), "a.bin");
+  const auto dictionaries = RecVocabDictSet::load(root_.string(), "a.bin");
   ASSERT_NE(dictionaries, nullptr);
   const auto vocabulary = dictionaries->default_dictionary();
   const auto single_dictionary_set =
-      RecDictionarySet::from_vocab_dict(vocabulary);
+      RecVocabDictSet::from_vocab_dict(vocabulary);
   ASSERT_NE(single_dictionary_set, nullptr);
   std::filesystem::remove(root_ / "a.bin");
   auto loader = ModelLoader::create(root_.string(), single_dictionary_set);
@@ -194,7 +194,7 @@ TEST_F(HFModelLoaderRecVocabSetTest,
 TEST_F(HFModelLoaderRecVocabSetTest,
        TokenizerFactoryUsesTheSetDefaultAndKeepsRequestSelectionsIsolated) {
   const auto dictionaries =
-      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+      RecVocabDictSet::load(root_.string(), "b.bin,a.bin");
   ASSERT_NE(dictionaries, nullptr);
   std::filesystem::remove(root_ / "a.bin");
   std::filesystem::remove(root_ / "b.bin");
@@ -225,7 +225,7 @@ TEST_F(HFModelLoaderRecVocabSetTest,
 
 TEST_F(HFModelLoaderRecVocabSetTest, SetDeterminesTheDefaultVocabulary) {
   const auto dictionaries =
-      RecDictionarySet::load(root_.string(), "b.bin,a.bin");
+      RecVocabDictSet::load(root_.string(), "b.bin,a.bin");
   ASSERT_NE(dictionaries, nullptr);
   auto loader = HFModelLoader::create(root_.string(), dictionaries);
   ASSERT_NE(loader, nullptr);
@@ -307,7 +307,7 @@ TEST_F(HFModelLoaderRecVocabSetTest,
 
 TEST_F(HFModelLoaderRecVocabSetTest,
        SetWithoutDefaultDictionaryReturnsNoLoader) {
-  const auto dictionaries = std::make_shared<RecDictionarySet>();
+  const auto dictionaries = std::make_shared<RecVocabDictSet>();
   EXPECT_EQ(ModelLoader::create(root_.string(), dictionaries), nullptr);
 }
 

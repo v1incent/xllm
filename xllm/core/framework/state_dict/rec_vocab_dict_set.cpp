@@ -1,4 +1,4 @@
-#include "core/framework/state_dict/rec_dictionary_set.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 
 #include <absl/strings/ascii.h>
 #include <absl/strings/str_split.h>
@@ -13,19 +13,19 @@
 
 namespace xllm {
 
-std::shared_ptr<const RecDictionarySet> RecDictionarySet::from_vocab_dict(
+std::shared_ptr<const RecVocabDictSet> RecVocabDictSet::from_vocab_dict(
     std::shared_ptr<const RecVocabDict> vocab_dict) {
   if (vocab_dict == nullptr) {
     return nullptr;
   }
-  auto dictionaries = std::make_shared<RecDictionarySet>();
+  auto dictionaries = std::make_shared<RecVocabDictSet>();
   dictionaries->default_id_ = "default";
   dictionaries->entries_.emplace(dictionaries->default_id_,
                                  std::move(vocab_dict));
   return dictionaries;
 }
 
-std::shared_ptr<const RecDictionarySet> RecDictionarySet::load(
+std::shared_ptr<const RecVocabDictSet> RecVocabDictSet::load(
     const std::string& model_path,
     const std::string& filter_paths) {
   try {
@@ -50,7 +50,7 @@ std::shared_ptr<const RecDictionarySet> RecDictionarySet::load(
       return nullptr;
     }
 
-    auto dictionaries = std::make_shared<RecDictionarySet>();
+    auto dictionaries = std::make_shared<RecVocabDictSet>();
     std::unordered_set<std::filesystem::path> unique_files;
     unique_files.reserve(files.size());
     for (std::string& file : files) {

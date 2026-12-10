@@ -21,7 +21,7 @@ std::unique_ptr<Tokenizer> TokenizerFactory::create_tokenizer(
     const std::string& model_weights_path,
     TokenizerArgs tokenizer_args,
     bool proxy,
-    std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
   std::unique_ptr<Tokenizer> tokenizer;
   if (tokenizer_args.tokenizer_type() == "rwkv") {
     LOG(INFO) << "Create RWKV trie tokenizer.";

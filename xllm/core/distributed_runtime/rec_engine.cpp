@@ -27,7 +27,7 @@ limitations under the License.
 #include "core/common/global_flags.h"
 #include "core/framework/config/execution_config.h"
 #include "core/framework/config/rec_config.h"
-#include "core/framework/state_dict/rec_dictionary_set.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 #include "framework/kv_cache/kv_cache_shape.h"
 #include "framework/model/model_args.h"
 #include "framework/model_loader.h"
@@ -79,7 +79,7 @@ OneRecBatchInputBuilderCache* RecEngine::input_builder_cache() {
 }
 
 void RecEngine::set_rec_vocab_dict_set(
-    std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
   CHECK(tokenizer_ == nullptr);
   rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
 }

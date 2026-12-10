@@ -37,8 +37,8 @@ limitations under the License.
 
 #include "core/framework/config/model_config.h"
 #include "core/framework/config/rec_config.h"
-#include "core/framework/state_dict/rec_dictionary_set.h"
 #include "core/framework/state_dict/rec_vocab_dict.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 #include "core/framework/state_dict/safetensors/safetensors.h"
 #include "core/framework/tokenizer/fast_tokenizer.h"
 #include "core/framework/tokenizer/rec_tokenizer.h"
@@ -474,7 +474,7 @@ bool load_quant_cfg(const JsonReader& reader, QuantArgs& quant_args) {
 
 std::unique_ptr<HFModelLoader> HFModelLoader::create(
     const std::string& model_weights_path,
-    std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
   auto loader = std::unique_ptr<HFModelLoader>(
       new HFModelLoader(model_weights_path, std::move(rec_vocab_dict_set)));
   if (!loader->initialize()) {
@@ -485,7 +485,7 @@ std::unique_ptr<HFModelLoader> HFModelLoader::create(
 
 HFModelLoader::HFModelLoader(
     const std::string& model_weights_path,
-    std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set)
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set)
     : model_weights_path_(model_weights_path),
       rec_vocab_dict_set_(std::move(rec_vocab_dict_set)) {}
 
@@ -780,7 +780,7 @@ bool HFModelLoader::load_rec_vocab(const std::string& model_weights_path) {
   }
   if (rec_config.enable_constrained_decoding()) {
     rec_vocab_dict_set_ =
-        RecDictionarySet::load(model_weights_path, filter_paths);
+        RecVocabDictSet::load(model_weights_path, filter_paths);
     if (rec_vocab_dict_set_ == nullptr) {
       return false;
     }
@@ -811,7 +811,7 @@ bool HFModelLoader::load_rec_vocab(const std::string& model_weights_path) {
       return false;
     }
     rec_vocab_dict_set_ =
-        RecDictionarySet::from_vocab_dict(std::move(dictionary));
+        RecVocabDictSet::from_vocab_dict(std::move(dictionary));
     return true;
   }
 

@@ -31,15 +31,14 @@ limitations under the License.
 namespace xllm {
 
 class RecVocabDict;
-class RecDictionarySet;
+class RecVocabDictSet;
 
 class RecTokenizer : public Tokenizer {
  public:
-  RecTokenizer(
-      const std::string_view& dir_path,
-      const TokenizerArgs& args,
-      std::shared_ptr<const RecVocabDict> vocab_dict = nullptr,
-      std::shared_ptr<const RecDictionarySet> dictionary_set = nullptr);
+  RecTokenizer(const std::string_view& dir_path,
+               const TokenizerArgs& args,
+               std::shared_ptr<const RecVocabDict> vocab_dict = nullptr,
+               std::shared_ptr<const RecVocabDictSet> dictionary_set = nullptr);
 
   std::unique_ptr<RecTokenizer> with_dictionary(
       const std::string& dict_id) const;
@@ -71,7 +70,7 @@ class RecTokenizer : public Tokenizer {
   std::string dir_path_;
 
   std::shared_ptr<const RecVocabDict> vocab_dict_;
-  std::shared_ptr<const RecDictionarySet> dictionary_set_;
+  std::shared_ptr<const RecVocabDictSet> dictionary_set_;
   std::string dictionary_id_;
 };
 

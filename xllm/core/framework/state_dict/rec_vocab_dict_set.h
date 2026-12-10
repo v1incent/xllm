@@ -8,14 +8,14 @@
 
 namespace xllm {
 
-class RecDictionarySet final {
+class RecVocabDictSet final {
  public:
-  static std::shared_ptr<const RecDictionarySet> load(
+  static std::shared_ptr<const RecVocabDictSet> load(
       const std::string& model_path,
       const std::string& filter_paths = "");
 
   // Preserve the legacy default ID when reusing a preloaded vocabulary.
-  static std::shared_ptr<const RecDictionarySet> from_vocab_dict(
+  static std::shared_ptr<const RecVocabDictSet> from_vocab_dict(
       std::shared_ptr<const RecVocabDict> vocab_dict);
 
   const std::string& resolve_id(const std::string& dict_id) const {

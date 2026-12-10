@@ -1719,7 +1719,7 @@ folly::SemiFuture<folly::Unit> WorkerImpl::process_group_test_async() {
 }
 
 void WorkerImpl::set_rec_vocab_dict_set(
-    std::shared_ptr<const RecDictionarySet> rec_vocab_dict_set) {
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
   CHECK(model_ == nullptr);
   rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
 }

@@ -41,7 +41,8 @@ std::snprintf(params.dict_id, sizeof(params.dict_id), "%s", "b.bin");
 Engine 和 Worker 传递同一不可变集合，`rec_vocab_dict_` 仅引用其默认词表。
 集合 setter、getter 和参数统一使用 `set_rec_vocab_dict_set()`、
 `rec_vocab_dict_set()` 和 `rec_vocab_dict_set`，与成员 `rec_vocab_dict_set_`
-保持一致。集合类名 `RecDictionarySet` 及对应文件名保持不变。
+保持一致。集合类名统一为 `RecVocabDictSet`，对应文件名统一为
+`rec_vocab_dict_set.h/.cpp`。
 CPU 解码器与 NPU 约束表统一遍历集合初始化，不再单独维护单字典回退分支。
 `ModelLoader::create()` 和 `HFModelLoader::create()` 只接收词表集合，
 不再同时传入独立单词表。传入集合时直接复用；未传集合时仍按模型配置加载。
@@ -50,7 +51,7 @@ CPU 解码器与 NPU 约束表统一遍历集合初始化，不再单独维护�
 未启用约束解码时，即使加载了词表，也不查找未初始化的解码器或设备约束表。
 
 模型文件解析和词表初始化由加载器负责。C API 不解析 `config.json`，
-不直接调用 `RecDictionarySet::load()`，只读取加载器返回的模型类型和集合，
+不直接调用 `RecVocabDictSet::load()`，只读取加载器返回的模型类型和集合，
 检查多字典的调度兼容性。加载器工厂只返回初始化成功的对象；
 配置或词表加载失败时返回空指针，C API 据此返回初始化失败。
 

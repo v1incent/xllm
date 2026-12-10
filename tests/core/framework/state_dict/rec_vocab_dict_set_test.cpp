@@ -13,7 +13,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 
-#include "core/framework/state_dict/rec_dictionary_set.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 
 #include <gtest/gtest.h>
 
@@ -33,7 +33,7 @@ limitations under the License.
 namespace xllm {
 namespace {
 
-class RecDictionarySetTest : public ::testing::Test {
+class RecVocabDictSetTest : public ::testing::Test {
  protected:
   void SetUp() override {
     auto& config = RecConfig::get_instance();
@@ -41,7 +41,7 @@ class RecDictionarySetTest : public ::testing::Test {
     config.enable_extended_item_info(false);
     config.each_conversion_threshold(0);
     root_ = std::filesystem::path(::testing::TempDir()) /
-            (std::string("rec_dictionary_set_") +
+            (std::string("rec_vocab_dict_set_") +
              ::testing::UnitTest::GetInstance()->current_test_info()->name());
     std::filesystem::remove_all(root_);
     std::filesystem::create_directories(root_);
@@ -75,9 +75,9 @@ class RecDictionarySetTest : public ::testing::Test {
     return path;
   }
 
-  std::shared_ptr<const RecDictionarySet> load(
+  std::shared_ptr<const RecVocabDictSet> load(
       const std::string& paths = "") const {
-    return RecDictionarySet::load(root_.string(), paths);
+    return RecVocabDictSet::load(root_.string(), paths);
   }
 
   std::filesystem::path root_;
@@ -91,7 +91,7 @@ class RecDictionarySetTest : public ::testing::Test {
       RecConfig::get_instance().each_conversion_threshold();
 };
 
-TEST_F(RecDictionarySetTest, DefaultsFollowConfigurationOrderNotMapOrder) {
+TEST_F(RecVocabDictSetTest, DefaultsFollowConfigurationOrderNotMapOrder) {
   const auto dictionaries = load(" b.bin, a.bin ");
   ASSERT_NE(dictionaries, nullptr);
   EXPECT_EQ(dictionaries->entries().size(), 2);
@@ -102,7 +102,7 @@ TEST_F(RecDictionarySetTest, DefaultsFollowConfigurationOrderNotMapOrder) {
   EXPECT_EQ(dictionaries->get("unknown.bin"), nullptr);
 }
 
-TEST_F(RecDictionarySetTest, SingleFileAndEmptyConfigurationRemainSupported) {
+TEST_F(RecVocabDictSetTest, SingleFileAndEmptyConfigurationRemainSupported) {
   for (const std::string& paths : {"a.bin", "", " \t\n"}) {
     const auto dictionaries = load(paths);
     ASSERT_NE(dictionaries, nullptr);
@@ -112,12 +112,12 @@ TEST_F(RecDictionarySetTest, SingleFileAndEmptyConfigurationRemainSupported) {
   }
 }
 
-TEST_F(RecDictionarySetTest, PreloadedVocabularyBecomesASingleEntrySet) {
+TEST_F(RecVocabDictSetTest, PreloadedVocabularyBecomesASingleEntrySet) {
   const auto loaded = load("a.bin");
   ASSERT_NE(loaded, nullptr);
   const auto vocabulary = loaded->default_dictionary();
   std::filesystem::remove(root_ / "a.bin");
-  const auto dictionaries = RecDictionarySet::from_vocab_dict(vocabulary);
+  const auto dictionaries = RecVocabDictSet::from_vocab_dict(vocabulary);
   ASSERT_NE(dictionaries, nullptr);
   EXPECT_EQ(dictionaries->entries().size(), 1);
   EXPECT_EQ(dictionaries->default_id(), "default");
@@ -127,11 +127,11 @@ TEST_F(RecDictionarySetTest, PreloadedVocabularyBecomesASingleEntrySet) {
   EXPECT_EQ(dictionaries->get("unknown.bin"), nullptr);
 }
 
-TEST_F(RecDictionarySetTest, MissingVocabularyDoesNotCreateAnEmptySet) {
-  EXPECT_EQ(RecDictionarySet::from_vocab_dict(nullptr), nullptr);
+TEST_F(RecVocabDictSetTest, MissingVocabularyDoesNotCreateAnEmptySet) {
+  EXPECT_EQ(RecVocabDictSet::from_vocab_dict(nullptr), nullptr);
 }
 
-TEST_F(RecDictionarySetTest, ExplicitPathsIgnoreManifestAndTokenizerBase) {
+TEST_F(RecVocabDictSetTest, ExplicitPathsIgnoreManifestAndTokenizerBase) {
   std::ofstream(root_ / "rec_dictionaries.json") << "invalid JSON";
   std::ofstream(root_ / "tokenizer_config.json")
       << R"({"vocab_file":"missing-base.bin"})";
@@ -140,7 +140,7 @@ TEST_F(RecDictionarySetTest, ExplicitPathsIgnoreManifestAndTokenizerBase) {
   EXPECT_EQ(dictionaries->entries().size(), 2);
 }
 
-TEST_F(RecDictionarySetTest,
+TEST_F(RecVocabDictSetTest,
        SupportsRelativeAndAbsolutePathsLongerThan128Bytes) {
   const std::string directory(140, 'x');
   const std::filesystem::path path =
@@ -152,14 +152,14 @@ TEST_F(RecDictionarySetTest,
   EXPECT_NE(dictionaries->get("c.bin"), nullptr);
 }
 
-TEST_F(RecDictionarySetTest, RejectsEmptyListEntries) {
+TEST_F(RecVocabDictSetTest, RejectsEmptyListEntries) {
   for (const std::string& paths :
        {"a.bin,", ",a.bin", "a.bin,,b.bin", "a.bin, \t,b.bin"}) {
     EXPECT_EQ(load(paths), nullptr) << paths;
   }
 }
 
-TEST_F(RecDictionarySetTest, RejectsDuplicatePathsAndBasenames) {
+TEST_F(RecVocabDictSetTest, RejectsDuplicatePathsAndBasenames) {
   EXPECT_EQ(load("a.bin,a.bin"), nullptr);
   EXPECT_EQ(load("a.bin,./a.bin"), nullptr);
   write_dictionary("other/a.bin", {{400, {5, 6, 7}}});
@@ -168,7 +168,7 @@ TEST_F(RecDictionarySetTest, RejectsDuplicatePathsAndBasenames) {
   EXPECT_EQ(load("a.bin,alias.bin"), nullptr);
 }
 
-TEST_F(RecDictionarySetTest, RejectsReservedOrUnrepresentableDictionaryIds) {
+TEST_F(RecVocabDictSetTest, RejectsReservedOrUnrepresentableDictionaryIds) {
   write_dictionary("default", {{400, {5, 6, 7}}});
   EXPECT_EQ(load("default"), nullptr);
   const std::string filename = std::string(124, 'x') + ".bin";
@@ -176,7 +176,7 @@ TEST_F(RecDictionarySetTest, RejectsReservedOrUnrepresentableDictionaryIds) {
   EXPECT_EQ(load(filename), nullptr);
 }
 
-TEST_F(RecDictionarySetTest, FallbackVocabFileIsNotParsedAsAList) {
+TEST_F(RecVocabDictSetTest, FallbackVocabFileIsNotParsedAsAList) {
   write_dictionary("a.bin,b.bin", {{400, {5, 6, 7}}});
   std::ofstream(root_ / "tokenizer_config.json")
       << R"({"vocab_file":"a.bin,b.bin"})";
@@ -186,7 +186,7 @@ TEST_F(RecDictionarySetTest, FallbackVocabFileIsNotParsedAsAList) {
   EXPECT_EQ(dictionaries->default_id(), "a.bin,b.bin");
 }
 
-TEST_F(RecDictionarySetTest, KeepsItemAndSidMappingsIndependent) {
+TEST_F(RecVocabDictSetTest, KeepsItemAndSidMappingsIndependent) {
   const auto dictionaries = load("a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
   RecTokenizer tokenizer(root_.string(),
@@ -218,7 +218,7 @@ TEST_F(RecDictionarySetTest, KeepsItemAndSidMappingsIndependent) {
   EXPECT_EQ(second_items, (std::vector<int64_t>{300}));
 }
 
-TEST_F(RecDictionarySetTest, FixedPrefixesUseTheSelectedDictionary) {
+TEST_F(RecVocabDictSetTest, FixedPrefixesUseTheSelectedDictionary) {
   const auto dictionaries = load("a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
   RecTokenizer tokenizer(root_.string(),
@@ -244,7 +244,7 @@ TEST_F(RecDictionarySetTest, FixedPrefixesUseTheSelectedDictionary) {
   EXPECT_FALSE(selected->has_prefix(Slice<int32_t>(missing_prefix)));
 }
 
-TEST_F(RecDictionarySetTest, FixedPrefixSid3UsesTheSelectedDictionary) {
+TEST_F(RecVocabDictSetTest, FixedPrefixSid3UsesTheSelectedDictionary) {
   write_dictionary("b.bin", {{300, {1, 2, 9}}, {400, {7, 8, 10}}});
   const auto dictionaries = load("a.bin,b.bin");
   ASSERT_NE(dictionaries, nullptr);
@@ -281,7 +281,7 @@ TEST_F(RecDictionarySetTest, FixedPrefixSid3UsesTheSelectedDictionary) {
   }
 }
 
-TEST_F(RecDictionarySetTest, RejectsBadFilesAndInternalMappingConflicts) {
+TEST_F(RecVocabDictSetTest, RejectsBadFilesAndInternalMappingConflicts) {
   write_dictionary("conflict.bin", {{400, {5, 6, 7}}, {400, {7, 8, 9}}});
   write_dictionary("out-of-range.bin", {{400, {16, 6, 7}}});
   write_dictionary("empty.bin", {});
@@ -295,7 +295,7 @@ TEST_F(RecDictionarySetTest, RejectsBadFilesAndInternalMappingConflicts) {
   }
 }
 
-TEST_F(RecDictionarySetTest, LoadsMoreThanTheFormerDictionaryCountLimit) {
+TEST_F(RecVocabDictSetTest, LoadsMoreThanTheFormerDictionaryCountLimit) {
   constexpr int32_t kDictionaryCount = 65;
   std::string paths = "a.bin";
   for (int32_t index = 1; index < kDictionaryCount; ++index) {
@@ -310,7 +310,7 @@ TEST_F(RecDictionarySetTest, LoadsMoreThanTheFormerDictionaryCountLimit) {
   EXPECT_EQ(dictionaries->default_id(), "a.bin");
 }
 
-TEST_F(RecDictionarySetTest, IdenticalContentsLoadAsIndependentDictionaries) {
+TEST_F(RecVocabDictSetTest, IdenticalContentsLoadAsIndependentDictionaries) {
   std::filesystem::copy_file(root_ / "a.bin", root_ / "copy.bin");
   const auto dictionaries = load("a.bin,copy.bin");
   ASSERT_NE(dictionaries, nullptr);
@@ -326,10 +326,10 @@ TEST_F(RecDictionarySetTest, IdenticalContentsLoadAsIndependentDictionaries) {
   EXPECT_EQ(copied_tokens, original_tokens);
 }
 
-TEST_F(RecDictionarySetTest, ConcurrentLoadsCreateIndependentDictionaries) {
+TEST_F(RecVocabDictSetTest, ConcurrentLoadsCreateIndependentDictionaries) {
   const auto first = load("a.bin,b.bin");
   ASSERT_NE(first, nullptr);
-  std::vector<std::future<std::shared_ptr<const RecDictionarySet>>> results;
+  std::vector<std::future<std::shared_ptr<const RecVocabDictSet>>> results;
   results.reserve(8);
   for (int32_t index = 0; index < 8; ++index) {
     results.emplace_back(std::async(std::launch::async,
@@ -347,7 +347,7 @@ TEST_F(RecDictionarySetTest, ConcurrentLoadsCreateIndependentDictionaries) {
   }
 }
 
-TEST_F(RecDictionarySetTest, ReloadDoesNotModifyAnExistingDictionarySet) {
+TEST_F(RecVocabDictSetTest, ReloadDoesNotModifyAnExistingDictionarySet) {
   const auto old_set = load("a.bin");
   ASSERT_NE(old_set, nullptr);
   write_dictionary("a.bin", {{900, {1, 2, 3}}});
