@@ -26,7 +26,6 @@ limitations under the License.
 #include "common/metrics.h"
 #include "core/common/global_flags.h"
 #include "core/framework/config/execution_config.h"
-#include "core/framework/config/rec_config.h"
 #include "core/framework/state_dict/rec_vocab_dict_set.h"
 #include "framework/kv_cache/kv_cache_shape.h"
 #include "framework/model/model_args.h"
@@ -116,25 +115,6 @@ bool RecEngine::init_model() {
   rec_model_kind_ = get_rec_model_kind(args_.model_type());
   CHECK(rec_model_kind_ != RecModelKind::kNone)
       << "Unsupported rec model_type: " << args_.model_type();
-  const bool multiple_dictionaries = rec_vocab_dict_set_ != nullptr &&
-                                     rec_vocab_dict_set_->entries().size() > 1;
-  if (multiple_dictionaries) {
-    if (rec_model_kind_ != RecModelKind::kOneRec) {
-      LOG(ERROR) << "Multi-dictionary REC currently supports only OneRec, "
-                 << "model_type=" << args_.model_type();
-      return false;
-    }
-    if (!RecConfig::get_instance().enable_constrained_decoding()) {
-      LOG(ERROR) << "Multi-dictionary REC requires constrained decoding";
-      return false;
-    }
-    if (options_.enable_disagg_pd() || options_.enable_schedule_overlap() ||
-        options_.nnodes() > 1) {
-      LOG(ERROR) << "Multi-dictionary REC requires fixed-step, "
-                    "non-disaggregated scheduling";
-      return false;
-    }
-  }
   auto pipeline_type = get_rec_pipeline_type(rec_model_kind_);
 #if defined(USE_NPU)
   if ((pipeline_type == RecPipelineType::kOneRecXAttentionPipeline ||
