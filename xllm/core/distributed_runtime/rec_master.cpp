@@ -1043,14 +1043,6 @@ std::shared_ptr<Request> RecMaster::build_request_common(
                           "Dictionary selection requires constrained decoding");
       return nullptr;
     }
-    if (!has_fixed_prefix_input &&
-        vocab_dict->first_token_count() < std::max<size_t>(1, sp.beam_width)) {
-      CALLBACK_WITH_ERROR(
-          StatusCode::INVALID_ARGUMENT,
-          "REC dictionary has fewer first-token candidates than beam_width; "
-          "reduce beam_width");
-      return nullptr;
-    }
     sampling_param.dict_id = dict_set->resolve_id(sp.dict_id);
     sampling_param.rec_tokenizer = std::move(rec_tokenizer);
   } else if (!sp.dict_id.empty()) {

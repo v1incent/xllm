@@ -30,10 +30,6 @@ std::shared_ptr<const RecVocabDictSet> RecVocabDictSet::load(
     const std::string& filter_paths) {
   try {
     const std::filesystem::path root(model_path);
-    nlohmann::json config;
-    std::ifstream config_input(root / "config.json");
-    config_input >> config;
-    const int32_t vocab_size = config.at("vocab_size").get<int32_t>();
     std::string paths = filter_paths;
     absl::StripAsciiWhitespace(&paths);
     std::vector<std::string> files;
@@ -81,8 +77,7 @@ std::shared_ptr<const RecVocabDictSet> RecVocabDictSet::load(
         return nullptr;
       }
       auto dictionary = std::make_shared<RecVocabDict>();
-      if (!dictionary->initialize(resolved.string()) ||
-          !dictionary->validate_tokens(vocab_size)) {
+      if (!dictionary->initialize(resolved.string())) {
         LOG(ERROR) << "Invalid REC dictionary: " << resolved;
         return nullptr;
       }

@@ -16,7 +16,6 @@ limitations under the License.
 
 #pragma once
 
-#include <algorithm>
 #include <boost/functional/hash.hpp>
 #include <cstdint>
 #include <memory>
@@ -122,34 +121,6 @@ class RecVocabDict final {
       const Slice<int32_t>& prefix_token_ids) const;
 
   RecConstraintTables build_constraint_tables(int32_t vocab_size) const;
-
-  size_t first_token_count() const {
-    const auto found = prefix_tokens_to_next_tokens_map_.find({});
-    return found == prefix_tokens_to_next_tokens_map_.end()
-               ? 0
-               : found->second.size();
-  }
-
-  bool validate_tokens(int32_t vocab_size) const {
-    if (!initialized_ || vocab_size <= 0 || item_to_tokens_map_.empty()) {
-      return false;
-    }
-    for (const auto& entry : item_to_tokens_map_) {
-      for (int32_t token : entry.second) {
-        if (token < 0 || token >= vocab_size) return false;
-      }
-    }
-    for (const auto& entry : tokens_to_item_infos_map_) {
-      for (const auto& item : entry.second) {
-        const auto found = item_to_tokens_map_.find(item.item_id);
-        if (found == item_to_tokens_map_.end() ||
-            found->second != entry.first) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
 
  private:
   // Check if initialization has been successful

@@ -230,7 +230,6 @@ TEST_F(RecVocabDictSetTest, FixedPrefixesUseTheSelectedDictionary) {
   ASSERT_EQ(filtered.size(), 2);
   EXPECT_EQ(filtered.front().sid1, 7);
   EXPECT_EQ(filtered.back().sid1, 1);
-  EXPECT_EQ(dictionaries->get("a.bin")->first_token_count(), 1);
   const std::vector<int32_t> missing_prefix{5, 6};
   EXPECT_TRUE(
       selected->get_next_tokens_by_prefix_tokens(Slice<int32_t>(missing_prefix))
@@ -332,16 +331,9 @@ TEST_F(RecVocabDictSetTest, FixedPrefixSid3UsesTheSelectedDictionary) {
   }
 }
 
-TEST_F(RecVocabDictSetTest, RejectsBadFilesAndInternalMappingConflicts) {
-  write_dictionary("conflict.bin", {{400, {5, 6, 7}}, {400, {7, 8, 9}}});
-  write_dictionary("out-of-range.bin", {{400, {16, 6, 7}}});
-  write_dictionary("empty.bin", {});
+TEST_F(RecVocabDictSetTest, RejectsMissingAndTruncatedFiles) {
   std::ofstream(root_ / "truncated.bin") << "bad";
-  for (const std::string& file : {"missing.bin",
-                                  "conflict.bin",
-                                  "out-of-range.bin",
-                                  "empty.bin",
-                                  "truncated.bin"}) {
+  for (const std::string& file : {"missing.bin", "truncated.bin"}) {
     EXPECT_EQ(load("a.bin," + file), nullptr) << file;
   }
 }
