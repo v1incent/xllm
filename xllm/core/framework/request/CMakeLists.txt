@@ -54,7 +54,6 @@ cc_library(
     :encoder_cache
     :block
     :tokenizer
-    :state_dict
     :chat_template
     :multimodal
     :json_object_grammar

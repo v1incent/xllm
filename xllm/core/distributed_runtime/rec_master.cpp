@@ -33,6 +33,7 @@ limitations under the License.
 #include "core/framework/config/rec_config.h"
 #include "core/framework/multimodal/mm_data.h"
 #include "core/framework/state_dict/rec_vocab_dict_set.h"
+#include "core/framework/tokenizer/rec_tokenizer.h"
 #include "core/util/rec_fixed_prefix_utils.h"
 #include "core/util/rec_infer_timing.h"
 #include "models/model_registry.h"
@@ -1023,17 +1024,19 @@ std::shared_ptr<Request> RecMaster::build_request_common(
   auto fixed_prefix_candidates = sp.fixed_prefix_candidates;
   const bool has_fixed_prefix_input = fixed_prefix_candidates.has_value();
   RequestSamplingParam sampling_param;
+  std::shared_ptr<const RecVocabDict> vocab_dict;
   if (rec_type_ == RecType::kOneRec &&
       (RecConfig::get_instance().enable_constrained_decoding() ||
        !sp.dict_id.empty())) {
     const auto& dict_set = engine_->rec_vocab_dict_set();
-    auto vocab_dict = dict_set != nullptr ? dict_set->get(sp.dict_id) : nullptr;
-    if (vocab_dict == nullptr) {
+    auto rec_tokenizer = engine_->rec_tokenizer(sp.dict_id);
+    if (rec_tokenizer == nullptr) {
       CALLBACK_WITH_ERROR(
           StatusCode::INVALID_ARGUMENT,
           "Unknown or unavailable REC dictionary: " + sp.dict_id);
       return nullptr;
     }
+    vocab_dict = rec_tokenizer->vocab_dict();
     if (!sp.dict_id.empty() &&
         !RecConfig::get_instance().enable_constrained_decoding()) {
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
@@ -1049,7 +1052,7 @@ std::shared_ptr<Request> RecMaster::build_request_common(
       return nullptr;
     }
     sampling_param.dict_id = dict_set->resolve_id(sp.dict_id);
-    sampling_param.rec_vocab_dict = std::move(vocab_dict);
+    sampling_param.rec_tokenizer = std::move(rec_tokenizer);
   } else if (!sp.dict_id.empty()) {
     CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
                         "Dictionary selection requires OneRec");
@@ -1074,7 +1077,6 @@ std::shared_ptr<Request> RecMaster::build_request_common(
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT, validation_error);
       return nullptr;
     }
-    const auto& vocab_dict = sampling_param.rec_vocab_dict;
     if (vocab_dict == nullptr) {
       CALLBACK_WITH_ERROR(StatusCode::INVALID_ARGUMENT,
                           "Fixed-prefix vocab dict is unavailable");

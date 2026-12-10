@@ -27,6 +27,7 @@ limitations under the License.
 #include "core/common/global_flags.h"
 #include "core/framework/config/execution_config.h"
 #include "core/framework/state_dict/rec_vocab_dict_set.h"
+#include "core/framework/tokenizer/rec_tokenizer.h"
 #include "framework/kv_cache/kv_cache_shape.h"
 #include "framework/model/model_args.h"
 #include "framework/model_loader.h"
@@ -83,6 +84,16 @@ void RecEngine::set_rec_vocab_dict_set(
   rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
 }
 
+std::shared_ptr<const RecTokenizer> RecEngine::rec_tokenizer(
+    const std::string& dict_id) const {
+  if (rec_vocab_dict_set_ == nullptr) {
+    return nullptr;
+  }
+  const auto found =
+      rec_tokenizers_.find(rec_vocab_dict_set_->resolve_id(dict_id));
+  return found == rec_tokenizers_.end() ? nullptr : found->second;
+}
+
 bool RecEngine::init() {
   if (!init_model()) {
     LOG(ERROR) << "Failed to init model from: " << options_.model_path();
@@ -128,6 +139,17 @@ bool RecEngine::init_model() {
 #endif
   tokenizer_ = model_loader->tokenizer();
   CHECK(tokenizer_ != nullptr);
+
+  // Requests share immutable tokenizers created once per vocabulary.
+  rec_tokenizers_.clear();
+  if (rec_vocab_dict_set_ != nullptr) {
+    rec_tokenizers_.reserve(rec_vocab_dict_set_->entries().size());
+    for (const auto& entry : rec_vocab_dict_set_->entries()) {
+      rec_tokenizers_.emplace(entry.first,
+                              std::make_shared<RecTokenizer>(
+                                  model_path, tokenizer_args_, entry.second));
+    }
+  }
 
   pipeline_ = create_pipeline(pipeline_type, *this);
   // LlmRec-specific initialization

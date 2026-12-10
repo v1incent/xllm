@@ -136,6 +136,18 @@ TEST_F(RecEngineTest, StoresSingleVocabularyAsAOneEntrySet) {
             dictionaries->default_dictionary());
 }
 
+TEST_F(RecEngineTest, TokenizerCacheIsEmptyBeforeInitialization) {
+  RecEngine engine(options_);
+  EXPECT_EQ(engine.rec_tokenizer("default"), nullptr);
+  const auto dictionaries =
+      RecVocabDictSet::load(root_.string(), "a.bin,b.bin");
+  ASSERT_NE(dictionaries, nullptr);
+  engine.set_rec_vocab_dict_set(dictionaries);
+  for (const std::string& dict_id : {"", "default", "b.bin", "unknown.bin"}) {
+    EXPECT_EQ(engine.rec_tokenizer(dict_id), nullptr) << dict_id;
+  }
+}
+
 TEST_F(RecEngineTest, MissingDictionaryReturnsFalseBeforeCreatingWorkers) {
   std::filesystem::remove(root_ / "b.bin");
   ASSERT_EQ(ModelLoader::create(root_.string()), nullptr);

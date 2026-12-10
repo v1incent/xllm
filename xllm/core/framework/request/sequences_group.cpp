@@ -96,8 +96,13 @@ bool SequencesGroup::expand_sequences(bool share_prefix) {
 }
 
 void SequencesGroup::generate_outputs(std::vector<SequenceOutput>& outputs,
-                                      const Tokenizer& tokenizer,
+                                      const Tokenizer& default_tokenizer,
                                       ThreadPool* thread_pool) {
+  const auto* selected =
+      sequence_params_.sampling_param
+          ? sequence_params_.sampling_param->rec_tokenizer.get()
+          : nullptr;
+  const Tokenizer& tokenizer = selected ? *selected : default_tokenizer;
   if (::xllm::RecConfig::get_instance().enable_onerec_fixed_prefix() &&
       !sequences_.empty() && sequences_.front()->has_beam_result()) {
     generate_multi_round_output(outputs, tokenizer, *sequences_.front());
@@ -461,10 +466,6 @@ void SequencesGroup::generate_multi_round_output(
     std::vector<SequenceOutput>& outputs,
     const Tokenizer& tokenizer,
     const Sequence& base) {
-  const auto* vocab_dict =
-      sequence_params_.sampling_param
-          ? sequence_params_.sampling_param->rec_vocab_dict.get()
-          : nullptr;
   size_t bw = static_cast<size_t>(base.beam_width_cached());
   const auto& last_lps = base.beam_last_logprobs();
 
@@ -492,8 +493,7 @@ void SequencesGroup::generate_multi_round_output(
     out.text = tokenizer.decode(Slice<int32_t>{gen_ids.data(), gen_ids.size()},
                                 sequence_params_.skip_special_tokens);
     out.token_ids = std::move(gen_ids);
-    decode_rec_items(
-        tokenizer, sequence_params_.skip_special_tokens, i, out, vocab_dict);
+    decode_rec_items(tokenizer, sequence_params_.skip_special_tokens, i, out);
     const auto& token_logprobs = base.beam_token_logprobs();
     if (!token_logprobs.empty()) {
       CHECK_EQ(token_logprobs.size(), bw);
