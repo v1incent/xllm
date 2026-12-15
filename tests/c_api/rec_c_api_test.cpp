@@ -16,9 +16,11 @@ limitations under the License.
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <cstring>
 #include <future>
 #include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "c_api/rec.h"
@@ -45,6 +47,45 @@ TEST(RecCApiTest, InitializesDefaultsAndDestroysAnUninitializedHandler) {
   ASSERT_NE(handler, nullptr);
   xllm_rec_destroy(nullptr);
   xllm_rec_free_response(nullptr);
+}
+
+TEST(RecCApiTest, EnlargesOnlyTheDictionaryPathField) {
+  XLLM_InitOptions options{};
+  xllm_rec_init_options_default(&options);
+  EXPECT_EQ(sizeof(options.constrained_decoding_filter_path), 2048);
+  EXPECT_EQ(sizeof(options.instance_name), 128);
+  EXPECT_EQ(sizeof(options.master_node_addr), 128);
+  XLLM_RequestParams params{};
+  EXPECT_EQ(sizeof(params.dict_id), 128);
+  EXPECT_EQ(sizeof(params.request_id), 128);
+  const std::string paths(2047, 'x');
+  EXPECT_EQ(std::snprintf(options.constrained_decoding_filter_path,
+                          sizeof(options.constrained_decoding_filter_path),
+                          "%s",
+                          paths.c_str()),
+            2047);
+  EXPECT_EQ(std::strlen(options.constrained_decoding_filter_path), 2047);
+  EXPECT_EQ(options.constrained_decoding_filter_path[2047], '\0');
+  EXPECT_EQ(std::snprintf(options.constrained_decoding_filter_path,
+                          sizeof(options.constrained_decoding_filter_path),
+                          "%sx",
+                          paths.c_str()),
+            2048);
+}
+
+TEST(RecCApiTest, RejectsUnterminatedDictionaryPathsWithoutBlockingRetry) {
+  HandlerPtr handler(xllm_rec_create(), xllm_rec_destroy);
+  ASSERT_NE(handler, nullptr);
+  XLLM_InitOptions options{};
+  xllm_rec_init_options_default(&options);
+  std::memset(options.constrained_decoding_filter_path,
+              'x',
+              sizeof(options.constrained_decoding_filter_path));
+  EXPECT_FALSE(xllm_rec_initialize(handler.get(), ".", &options));
+  options.constrained_decoding_filter_path[0] = '\0';
+  options.flashinfer_workspace_buffer_size =
+      std::numeric_limits<uint32_t>::max();
+  EXPECT_FALSE(xllm_rec_initialize(handler.get(), ".", &options));
 }
 
 TEST(RecCApiTest, RejectsInvalidTensorCallsAndPreservesRequestId) {

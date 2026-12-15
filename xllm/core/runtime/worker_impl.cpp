@@ -1718,10 +1718,10 @@ folly::SemiFuture<folly::Unit> WorkerImpl::process_group_test_async() {
   return future;
 }
 
-void WorkerImpl::set_rec_vocab_dict(
-    std::shared_ptr<const RecVocabDict> rec_vocab_dict) {
+void WorkerImpl::set_rec_vocab_dict_set(
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
   CHECK(model_ == nullptr);
-  rec_vocab_dict_ = std::move(rec_vocab_dict);
+  rec_vocab_dict_set_ = std::move(rec_vocab_dict_set);
 }
 
 folly::SemiFuture<bool> WorkerImpl::init_model_async(
@@ -1784,7 +1784,7 @@ bool WorkerImpl::xtensor_sleep(MasterStatus master_status) {
   if (master_status == MasterStatus::LIGHT_SLEEP) {
     // only load model weights to host memory.
     auto model_loader =
-        ModelLoader::create(model_weights_path_, rec_vocab_dict_);
+        ModelLoader::create(model_weights_path_, rec_vocab_dict_set_);
     model_->lazy_load_model(std::move(model_loader));
   } else if (master_status == MasterStatus::DEEP_SLEEP) {
     // only release model weights from host memory.
@@ -1903,7 +1903,7 @@ bool WorkerImpl::wakeup_local(const WakeupOptions& options) {
 #endif
   } else if (options.master_status == MasterStatus::DEEP_SLEEP) {
     auto model_loader =
-        ModelLoader::create(model_weights_path_, rec_vocab_dict_);
+        ModelLoader::create(model_weights_path_, rec_vocab_dict_set_);
     this->load_model(std::move(model_loader));
   }
   return true;
@@ -1989,8 +1989,14 @@ bool WorkerImpl::init_model(const std::string& model_weights_path,
   }
   device_.set_seed(random_seed);
 
-  auto model_loader = ModelLoader::create(model_weights_path, rec_vocab_dict_);
-  rec_vocab_dict_ = model_loader->rec_vocab_dict();
+  auto model_loader =
+      ModelLoader::create(model_weights_path, rec_vocab_dict_set_);
+  if (model_loader == nullptr) {
+    LOG(ERROR) << "Failed to create model loader for path: "
+               << model_weights_path;
+    return false;
+  }
+  rec_vocab_dict_set_ = model_loader->rec_vocab_dict_set();
   model_weights_path_ = std::move(model_weights_path);
 
   auto args = model_loader->model_args();

@@ -214,6 +214,7 @@ message RequestSamplingParam {
   bool is_embeddings = 10;
   int32 beam_width = 11;
   int32 num_return_sequences = 12;
+  string dict_id = 13;
 }
 
 message UniqueTokenIds {

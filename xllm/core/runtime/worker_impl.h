@@ -52,7 +52,7 @@ limitations under the License.
 namespace xllm {
 
 class WorkerRendezvous;
-class RecVocabDict;
+class RecVocabDictSet;
 
 class WorkerImpl {
  public:
@@ -153,7 +153,8 @@ class WorkerImpl {
   void sanitize_json_object_error_inputs(ForwardInput& inputs);
 
   // initialize model, cache manager. async call
-  void set_rec_vocab_dict(std::shared_ptr<const RecVocabDict> rec_vocab_dict);
+  void set_rec_vocab_dict_set(
+      std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set);
 
   virtual folly::SemiFuture<bool> init_model_async(
       const std::string& model_weights_path,
@@ -417,7 +418,7 @@ class WorkerImpl {
   torch::Tensor expert_load_data_;
 
   std::string model_weights_path_;
-  std::shared_ptr<const RecVocabDict> rec_vocab_dict_;
+  std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set_;
 };
 
 }  // namespace xllm

@@ -56,7 +56,10 @@ void SamplingParameters::init(
   int64_t max_top_logprobs = 0;
   bool is_embeddings = false;
   int32_t num_return_sequences = 0;
+  dict_id =
+      req_sampling_params.empty() ? "" : req_sampling_params.front()->dict_id;
   for (const auto* p : req_sampling_params) {
+    CHECK_EQ(p->dict_id, dict_id) << "Mixed REC dictionaries in one batch";
     frequency_penalties.push_back(p->frequency_penalty);
     presence_penalties.push_back(p->presence_penalty);
     repetition_penalties.push_back(p->repetition_penalty);
@@ -204,6 +207,7 @@ void SamplingParameters::init(
 SamplingParameters SamplingParameters::to(const torch::Device& device,
                                           torch::ScalarType dtype) const {
   SamplingParameters params;
+  params.dict_id = dict_id;
 
   // selected/sample indices are tiny control tensors and
   // correctness-critical. Use blocking H2D copies to avoid consuming
@@ -266,6 +270,11 @@ SamplingParameters SamplingParameters::to(const torch::Device& device,
 }
 
 void SamplingParameters::concat(const SamplingParameters& param) {
+  if (selected_token_idxes.defined()) {
+    CHECK_EQ(dict_id, param.dict_id) << "Mixed REC dictionaries in one batch";
+  } else {
+    dict_id = param.dict_id;
+  }
   // selected_token_idxes and sample_idxes are accumulated variable across
   // all sequences in the batch, so the offset of first
   // SamplingParameters is added to the second SamplingParameters

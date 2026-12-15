@@ -81,7 +81,8 @@ const XLLM_RequestParams XLLM_LLM_REQUEST_PARAMS_DEFAULT = {
     .presence_penalty = 0.0,
     .repetition_penalty = 1.0,
     .temperature = 0.0,
-    .request_id = ""};
+    .request_id = "",
+    .dict_id = ""};
 
 const XLLM_InitOptions XLLM_INIT_REC_OPTIONS_DEFAULT = {
     .enable_chunked_prefill = false,
@@ -168,7 +169,8 @@ const XLLM_RequestParams XLLM_REC_REQUEST_PARAMS_DEFAULT = {
     .presence_penalty = 0.0,
     .repetition_penalty = 1.0,
     .temperature = 0.0,
-    .request_id = ""};
+    .request_id = "",
+    .dict_id = ""};
 
 #ifdef __cplusplus
 }

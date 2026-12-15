@@ -164,9 +164,9 @@ folly::SemiFuture<folly::Unit> Worker::process_group_test_async() {
 }
 
 // initialize model, cache manager. async call
-void Worker::set_rec_vocab_dict(
-    std::shared_ptr<const RecVocabDict> rec_vocab_dict) {
-  impl_->set_rec_vocab_dict(std::move(rec_vocab_dict));
+void Worker::set_rec_vocab_dict_set(
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set) {
+  impl_->set_rec_vocab_dict_set(std::move(rec_vocab_dict_set));
 }
 
 folly::SemiFuture<bool> Worker::init_model_async(

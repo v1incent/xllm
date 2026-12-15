@@ -14,10 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 
-#include "rec_tokenizer.h"
+#include "core/framework/tokenizer/rec_tokenizer.h"
 
 #include "core/framework/config/rec_config.h"
-#include "state_dict/rec_vocab_dict.h"
+#include "core/framework/state_dict/rec_vocab_dict.h"
 
 namespace xllm {
 RecTokenizer::RecTokenizer(const std::string_view& dir_path,

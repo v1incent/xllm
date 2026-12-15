@@ -18,11 +18,17 @@ limitations under the License.
 #include <torch/torch.h>
 
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace xllm {
 
+class Tokenizer;
+
 struct RequestSamplingParam {
+  std::string dict_id;
+  std::shared_ptr<const Tokenizer> rec_tokenizer;
   float frequency_penalty = 0.0;
   float presence_penalty = 0.0;
   float repetition_penalty = 1.0;
@@ -40,6 +46,8 @@ struct RequestSamplingParam {
 
 struct SamplingParameters {
  public:
+  std::string dict_id;
+
   void init(const std::vector<const RequestSamplingParam*>& req_sampling_params,
             const std::vector<int32_t>& selected_token_idxes,
             const std::vector<int32_t>& sample_idxes,
@@ -118,7 +126,7 @@ struct SamplingParameters {
   // request itself does not ask for logprobs.
   bool return_probs = false;
 
-  // wheteher to get the embeddings of the tokens. used by embeddings model.
+  // whether to get the embeddings of the tokens. used by embeddings model.
   bool is_embeddings = false;
 
   // max number of top logprobs in the batch.

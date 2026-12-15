@@ -155,6 +155,7 @@ message XLLM_RequestParams {
   float temperature = 18;
 
   string request_id = 19;
+  string dict_id = 20;
 }
 
 // --- XLLM_Usage ---

@@ -16,6 +16,7 @@ limitations under the License.
 
 #include "hf_model_loader.h"
 
+#include <absl/strings/ascii.h>
 #include <absl/strings/match.h>
 #include <absl/strings/str_replace.h>
 #include <fcntl.h>
@@ -37,6 +38,7 @@ limitations under the License.
 #include "core/framework/config/model_config.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/state_dict/rec_vocab_dict.h"
+#include "core/framework/state_dict/rec_vocab_dict_set.h"
 #include "core/framework/state_dict/safetensors/safetensors.h"
 #include "core/framework/tokenizer/fast_tokenizer.h"
 #include "core/framework/tokenizer/rec_tokenizer.h"
@@ -470,10 +472,14 @@ bool load_quant_cfg(const JsonReader& reader, QuantArgs& quant_args) {
       reader, quant_args, only_expert_per_group);
 }
 
-HFModelLoader::HFModelLoader(const std::string& model_weights_path,
-                             std::shared_ptr<const RecVocabDict> rec_vocab_dict)
+HFModelLoader::HFModelLoader(
+    const std::string& model_weights_path,
+    std::shared_ptr<const RecVocabDictSet> rec_vocab_dict_set)
     : model_weights_path_(model_weights_path),
-      rec_vocab_dict_(std::move(rec_vocab_dict)) {
+      rec_vocab_dict_set_(std::move(rec_vocab_dict_set)) {
+  CHECK(rec_vocab_dict_set_ == nullptr ||
+        rec_vocab_dict_set_->default_dictionary() != nullptr)
+      << "REC dictionary set must contain its default dictionary";
   CHECK(load_args(model_weights_path))
       << "Failed to load model args from " << model_weights_path;
   // try to load safetensors first
@@ -494,15 +500,24 @@ HFModelLoader::HFModelLoader(const std::string& model_weights_path,
       /*cpu_binding=*/false,
       /*pool_name=*/"HFModelLoader.load_weights");
   if (::xllm::ModelConfig::get_instance().backend() == "rec" &&
-      is_onerec_model_type(args_.model_type()) && rec_vocab_dict_ == nullptr) {
+      is_onerec_model_type(args_.model_type()) &&
+      rec_vocab_dict_set_ == nullptr) {
     CHECK(load_rec_vocab(model_weights_path))
         << "Failed to load rec content from " << model_weights_path;
   }
 }
 
+std::shared_ptr<const RecVocabDict> HFModelLoader::rec_vocab_dict() const {
+  return rec_vocab_dict_set_ != nullptr
+             ? rec_vocab_dict_set_->default_dictionary()
+             : nullptr;
+}
+
 std::unique_ptr<Tokenizer> HFModelLoader::tokenizer() const {
-  return TokenizerFactory::create_tokenizer(
-      model_weights_path_, tokenizer_args_, true, rec_vocab_dict_);
+  return TokenizerFactory::create_tokenizer(model_weights_path_,
+                                            tokenizer_args_,
+                                            /*proxy=*/true,
+                                            rec_vocab_dict_set_);
 }
 
 std::vector<std::unique_ptr<StateDict>>& HFModelLoader::get_state_dicts() {
@@ -727,34 +742,29 @@ int64_t HFModelLoader::get_max_decoder_layer_weight_size() const {
 }
 
 bool HFModelLoader::load_rec_vocab(const std::string& model_weights_path) {
-  std::string vocab_file;
+  const RecConfig& rec_config = RecConfig::get_instance();
+  std::string vocab_file = rec_config.constrained_decoding_filter_path();
+  absl::StripAsciiWhitespace(&vocab_file);
   std::string vocab_source;
-  if (!RecConfig::get_instance().constrained_decoding_filter_path().empty()) {
-    vocab_file = RecConfig::get_instance().constrained_decoding_filter_path();
+  if (!vocab_file.empty()) {
     vocab_source =
         "RecConfig::get_instance().constrained_decoding_filter_path()";
-  } else if (!tokenizer_args_.vocab_file().empty()) {
+  } else {
     vocab_file = tokenizer_args_.vocab_file();
+    absl::StripAsciiWhitespace(&vocab_file);
     vocab_source = "tokenizer_config.json::vocab_file";
   }
 
   if (!vocab_file.empty()) {
-    const std::string vocab_full_path =
-        (std::filesystem::path(model_weights_path) / vocab_file).string();
-
     LOG(INFO) << "Model_path: " << model_weights_path
-              << ", vocab_full_path: " << vocab_full_path
+              << ", vocab_files: " << vocab_file
               << ", vocab_source: " << vocab_source;
 
-    auto dictionary = std::make_shared<RecVocabDict>();
-    if (!dictionary->initialize(vocab_full_path)) {
-      return false;
-    }
-    rec_vocab_dict_ = std::move(dictionary);
-    return true;
+    rec_vocab_dict_set_ = RecVocabDictSet::load(model_weights_path, vocab_file);
+    return rec_vocab_dict_set_ != nullptr;
   }
 
-  if (RecConfig::get_instance().enable_constrained_decoding()) {
+  if (rec_config.enable_constrained_decoding()) {
     LOG(ERROR) << "Vocab file is not set for OneRec REC tokenizer under "
                << model_weights_path
                << ". Constrained decoding requires either "

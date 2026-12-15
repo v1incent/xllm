@@ -123,8 +123,13 @@ void Sequence::generate_onerec_streaming_output(const Slice<int32_t>& ids,
 
 void Sequence::generate_onerec_output(const Slice<int32_t>& ids,
                                       size_t size,
-                                      const Tokenizer& tokenizer,
+                                      const Tokenizer& default_tokenizer,
                                       SequenceOutput& output) const {
+  const auto* selected =
+      sequence_params_.sampling_param
+          ? sequence_params_.sampling_param->rec_tokenizer.get()
+          : nullptr;
+  const Tokenizer& tokenizer = selected ? *selected : default_tokenizer;
   output.index = index_;
   if (output_embedding_.defined()) {
     output.embedding = output_embedding_;

@@ -27,6 +27,7 @@ limitations under the License.
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -39,7 +40,6 @@ limitations under the License.
 #include "core/framework/config/model_config.h"
 #include "core/framework/config/rec_config.h"
 #include "core/framework/config/scheduler_config.h"
-#include "core/framework/model_loader.h"
 #include "core/platform/device_name_utils.h"
 #include "core/platform/platform.h"
 #if defined(USE_NPU)
@@ -105,6 +105,14 @@ XLLM_CAPI_EXPORT bool xllm_rec_initialize_with_devices(
     XLLM_InitOptions xllm_init_options;
     xllm::helper::set_init_options(
         xllm::helper::BackendType::REC, init_options, &xllm_init_options);
+    if (std::memchr(
+            xllm_init_options.constrained_decoding_filter_path,
+            '\0',
+            sizeof(xllm_init_options.constrained_decoding_filter_path)) ==
+        nullptr) {
+      LOG(ERROR) << "Constrained-decoding path list is not null-terminated";
+      return false;
+    }
     xllm::CpuAffinity::get_instance().set_cpu_affinity(
         xllm_init_options.cpu_affinity);
     int32_t rec_device_index = -1;
