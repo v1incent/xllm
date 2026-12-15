@@ -153,8 +153,10 @@ bool serialize_onerec_xattention_model_forward() {
 bool enable_onerec_xattention_async_output_ready() {
   static const bool async_output_ready =
       util::get_bool_env(kOnerecXAttentionAsyncOutputReadyEnv, false);
-  return async_output_ready ||
-         RecConfig::get_instance().enable_onerec_async_perf();
+  // return async_output_ready ||
+  // RecConfig::get_instance().enable_onerec_async_perf();  对齐cann8.5,
+  // 先注释掉
+  return async_output_ready;
 }
 
 bool enable_onerec_xattention_cache_selected_token_idxes() {
